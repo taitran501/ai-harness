@@ -825,9 +825,16 @@ if not matches:
                 workspace_dir_match = r.parent
                 break
 
-if not matches and not workspace_dir_match:
-    raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}} or extracted directory under /kaggle/input. Upload and attach the code dataset before pushing the kernel.")
-bundle_bytes = matches[0].read_bytes() if matches else None
+if len(matches) > 1:
+    raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}}, found {{len(matches)}}. Upload and attach the code dataset before pushing the kernel.")
+if len(matches) == 0 and not workspace_dir_match:
+    raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}}, found 0. Upload and attach the code dataset before pushing the kernel.")
+if matches:
+    bundle_bytes = matches[0].read_bytes()
+    if hashlib.sha256(bundle_bytes).hexdigest() != {bundle_sha256!r}:
+        raise RuntimeError(f"Mounted code bundle {{bundle_name}} SHA-256 mismatch against dispatched bundle.")
+else:
+    bundle_bytes = None
 '''
         else:
             bundle_b64 = base64.b64encode(bundle_bytes).decode("ascii")
@@ -888,6 +895,29 @@ with tempfile.TemporaryDirectory(prefix="aih-kaggle-work-") as temporary:
             resource_plan = BackendResourcePlan.from_dict(model_resource_plan)
             if resource_plan.backend != "kaggle":
                 raise RuntimeError("The dispatched model resource plan is not for Kaggle.")
+            input_base = Path("/kaggle/input")
+            if input_base.is_dir():
+                print("[Kaggle Kernel] /kaggle/input contains: %s" % [p.name for p in input_base.iterdir()], flush=True)
+                for source in resource_plan.required_sources:
+                    slot = str(source.get("slot", "model"))
+                    rel_path = source.get("relative_path", "")
+                    rel_name = Path(rel_path).name if rel_path else ""
+                    expected = resource_plan.mount_expectations.get(slot)
+                    if expected and Path(expected).is_dir():
+                        continue
+                    candidates = [d for d in input_base.rglob(rel_name) if d.is_dir() and d != workspace] if rel_name else []
+                    if not candidates and source.get("dataset_slug"):
+                        slug_part = source["dataset_slug"].split("/")[-1].lower()
+                        for d in input_base.iterdir():
+                            if d.is_dir() and (slug_part in d.name.lower() or d.name.lower() in slug_part):
+                                cand = d / rel_path
+                                if cand.is_dir():
+                                    candidates.append(cand)
+                    if candidates:
+                        resolved = candidates[0]
+                        resource_plan.mount_expectations[slot] = resolved
+                        source["mount_path"] = str(resolved)
+                        print("[Kaggle Kernel] Resolved model mount for %s: %s" % (slot, resolved), flush=True)
             resolver = ModelResolver()
             if not resolver.verify_runtime_resources(resource_plan):
                 raise RuntimeError("Kaggle model resources failed verification: " + "; ".join(resolver.verification_errors))
