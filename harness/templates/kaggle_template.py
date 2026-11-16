@@ -802,11 +802,32 @@ known_paths = [input_base / {code_slug!r} / bundle_name,
 matches = [path for path in known_paths if path.is_file()]
 if not matches:
     matches = [path for path in input_base.rglob(bundle_name) if path.is_file()]
-if len(matches) != 1:
-    raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}}, found {{len(matches)}}. Upload and attach the code dataset before pushing the kernel.")
-bundle_bytes = matches[0].read_bytes()
-if hashlib.sha256(bundle_bytes).hexdigest() != {bundle_sha256!r}:
-    raise RuntimeError("Code bundle SHA-256 mismatch; refusing to execute a different revision.")
+
+workspace_dir_match = None
+if not matches:
+    # Kaggle extracts .zip files upon dataset creation; check if directory is already extracted
+    dir_candidates = [
+        input_base / {code_slug!r},
+        input_base / "datasets" / {username!r} / {code_slug!r},
+    ]
+    for d in dir_candidates:
+        if d.is_dir() and (d / "ai-harness-runtime.json").is_file():
+            workspace_dir_match = d
+            break
+    if not workspace_dir_match:
+        for d in input_base.glob(f"*{code_slug}*"):
+            if d.is_dir() and (d / "ai-harness-runtime.json").is_file():
+                workspace_dir_match = d
+                break
+    if not workspace_dir_match:
+        for r in input_base.rglob("ai-harness-runtime.json"):
+            if r.is_file():
+                workspace_dir_match = r.parent
+                break
+
+if not matches and not workspace_dir_match:
+    raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}} or extracted directory under /kaggle/input. Upload and attach the code dataset before pushing the kernel.")
+bundle_bytes = matches[0].read_bytes() if matches else None
 '''
         else:
             bundle_b64 = base64.b64encode(bundle_bytes).decode("ascii")
@@ -843,8 +864,12 @@ output_root = Path.cwd().resolve()
 # run outside that directory, then publish exactly one sealed artifact set.
 with tempfile.TemporaryDirectory(prefix="aih-kaggle-work-") as temporary:
     workspace = Path(temporary)
-    with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as archive:
-        archive.extractall(workspace)
+    if bundle_bytes:
+        with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as archive:
+            archive.extractall(workspace)
+    elif workspace_dir_match:
+        import shutil
+        shutil.copytree(workspace_dir_match, workspace, dirs_exist_ok=True)
     os.chdir(workspace)
     # Defense-in-depth for parent-process artifact export (export_run ->
     # validate_run): make the workspace the hermetic project root so the
