@@ -71,6 +71,13 @@ def _ignore_model_assets(directory, names):
     return ignored
 
 
+_KAGGLE_CODE_EXCLUDE_DIRS = {
+    ".git", ".ai-harness", "artifacts", "research", "storage", "dataset", "data", "assets",
+    "__pycache__", ".pytest_cache", ".claude", ".cursor", ".agents", "tests", "jobs", "scratch", "prompts",
+    "stage", "splits",
+}
+
+
 def _is_critical_identity_mismatch(key: str, mismatch: Dict[str, Any]) -> bool:
     """Decide whether an artifact identity mismatch should block the import.
 
@@ -628,6 +635,16 @@ class KaggleKernelManager:
                             if p.is_file() and not _is_model_asset_path(p.relative_to(tree_dir)):
                                 tree_digest.update(p.name.encode("utf-8"))
                                 tree_digest.update(p.read_bytes())
+                for p in sorted(root.glob("*.py")):
+                    if p.is_file() and not p.name.startswith(".") and not _is_model_asset_path(p):
+                        tree_digest.update(p.name.encode("utf-8"))
+                        tree_digest.update(p.read_bytes())
+                for child in sorted(root.iterdir()):
+                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
+                        for p in sorted(child.rglob("*")):
+                            if p.is_file() and not _is_model_asset_path(p.relative_to(child)):
+                                tree_digest.update(p.name.encode("utf-8"))
+                                tree_digest.update(p.read_bytes())
                 bundle_cache_key = (
                     config_file.read_bytes(),
                     project.task_config_path.read_bytes(),
@@ -679,6 +696,18 @@ class KaggleKernelManager:
                             dirs_exist_ok=True,
                             ignore=_ignore_model_assets,
                         )
+                for py_file in root.glob("*.py"):
+                    if py_file.is_file() and not py_file.name.startswith(".") and not _is_model_asset_path(py_file):
+                        shutil.copy2(py_file, bundle_base / py_file.name)
+                for child in root.iterdir():
+                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
+                        if any(sub.suffix == ".py" for sub in child.rglob("*.py") if "__pycache__" not in sub.parts):
+                            shutil.copytree(
+                                child,
+                                bundle_base / child.name,
+                                dirs_exist_ok=True,
+                                ignore=_ignore_model_assets,
+                            )
                 capsule_source = root / ".ai-harness/research_execution" / (exp_id + ".json")
                 if capsule_source.is_file():
                     capsule_dest = bundle_base / ".ai-harness/research_execution" / capsule_source.name
@@ -884,6 +913,13 @@ with tempfile.TemporaryDirectory(prefix="aih-kaggle-work-") as temporary:
     # ever removed.
     os.environ["HARNESS_PROJECT_ROOT"] = str(workspace)
     sys.path.insert(0, str(workspace))
+    if (workspace / "bootstrap.py").is_file():
+        try:
+            boot_mod = runpy.run_path(str(workspace / "bootstrap.py"))
+            if "setup_task_package" in boot_mod:
+                boot_mod["setup_task_package"]()
+        except Exception as exc:
+            print("[Kaggle Kernel] bootstrap note: %s" % exc, flush=True)
     try:
         # Loading by path avoids importing harness.__init__ before dependencies exist.
         helpers = runpy.run_path(str(workspace / "harness" / "kaggle_runtime.py"))
