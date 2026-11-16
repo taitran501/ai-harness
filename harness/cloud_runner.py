@@ -777,6 +777,9 @@ def run_via_kaggle(
             for item in (model_resource_plan.required_sources if model_resource_plan else [])
             if item.get("dataset_slug")
         ]
+        for extra in (context["task"].get("runtime") or {}).get("kaggle_datasets", []):
+            if isinstance(extra, str) and extra.strip() and extra not in model_sources:
+                model_sources.append(extra.strip())
         KaggleKernelManager.setup_kernel_package(
             stage_dir, context["config_rel"], exp_id, dataset_slug,
             project_root=project.root, task_config_path=project.task_config_path,
