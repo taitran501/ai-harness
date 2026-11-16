@@ -216,6 +216,8 @@ def restore_dataset(input_root, workspace):
         opened = set()
         for value in files:
             relative = _relative(value)
+            if "__pycache__" in relative.parts or relative.name.endswith((".pyc", ".pyo")):
+                continue
             source = input_root / relative
             if not source.is_file():
                 top = relative.parts[0]
