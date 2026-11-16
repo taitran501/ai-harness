@@ -166,6 +166,17 @@ def find_dataset_mount(input_base, dataset_slug):
 
     if owner:
         candidates = [path for path in candidates if path.parent.name.lower() == owner.lower()]
+    if not candidates and base.is_dir():
+        for child in base.iterdir():
+            meta_file = child / "dataset-metadata.json"
+            if meta_file.is_file():
+                try:
+                    import json
+                    data = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if data.get("id", "").lower() == dataset_slug.lower():
+                        candidates.append(child)
+                except Exception:
+                    pass
     if len(candidates) == 1:
         return candidates[0]
     if len(candidates) > 1:
