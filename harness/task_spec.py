@@ -740,6 +740,9 @@ class UniversalTaskSpec:
                 for ext in exts:
                     files.extend(p.glob(ext))
                 files = sorted(files)
+                if split == "train":
+                    train_named = [f for f in files if "train" in f.name.lower()]
+                    files = train_named if train_named else [f for f in files if "test" not in f.name.lower() and "val" not in f.name.lower() and "dev" not in f.name.lower()]
                 if files:
                     return pd.concat([load_dataframe_file(f) for f in files], ignore_index=True)
 
@@ -753,6 +756,9 @@ class UniversalTaskSpec:
                     extract_archives_in_directory(candidate)
                     exts = ("*.tsv", "*.csv", "*.parquet", "*.pq", "*.feather", "*.jsonl", "*.json")
                     files = sorted([f for ext in exts for f in candidate.glob(ext)])
+                    if split == "train":
+                        train_named = [f for f in files if "train" in f.name.lower()]
+                        files = train_named if train_named else [f for f in files if "test" not in f.name.lower() and "val" not in f.name.lower() and "dev" not in f.name.lower()]
                     if files:
                         return pd.concat([load_dataframe_file(f) for f in files], ignore_index=True)
 

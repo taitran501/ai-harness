@@ -566,16 +566,38 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
 
         self._progress(f"Launching custom script adapter: {' '.join(cmd)}")
         start_time = time.monotonic()
-        res = subprocess.run(
-            cmd,
-            cwd=str(self.project_root),
-            env=child_env,
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode != 0:
-            err_msg = f"{res.stdout or ''}\n{res.stderr or ''}".strip() or f"Exited with code {res.returncode}"
-            raise RuntimeError(f"Custom script execution failed:\n{err_msg}")
+        stream = exec_cfg.get("stream_output", True)
+        if stream:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(self.project_root),
+                env=child_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            output_lines = []
+            if proc.stdout:
+                for line in proc.stdout:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    output_lines.append(line)
+            proc.wait()
+            if proc.returncode != 0:
+                err_msg = "".join(output_lines[-100:]).strip() or f"Exited with code {proc.returncode}"
+                raise RuntimeError(f"Custom script execution failed:\n{err_msg}")
+        else:
+            res = subprocess.run(
+                cmd,
+                cwd=str(self.project_root),
+                env=child_env,
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                err_msg = f"{res.stdout or ''}\n{res.stderr or ''}".strip() or f"Exited with code {res.returncode}"
+                raise RuntimeError(f"Custom script execution failed:\n{err_msg}")
 
         # 4. Verify output artifacts
         from harness.evaluation import read_prediction_frame
