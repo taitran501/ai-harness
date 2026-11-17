@@ -198,6 +198,8 @@ def restore_dataset(input_root, workspace):
             relative = item.name if item.name in {"dataset", "splits"} else f"dataset/{item.name}"
             target = workspace / relative
             if target.exists():
+                if item.is_file() and target.is_file() and item.read_bytes() == target.read_bytes():
+                    continue
                 raise RuntimeError(f"Uploaded task data conflicts with bundled task code: {relative}")
             target.parent.mkdir(parents=True, exist_ok=True)
             if item.is_dir():
@@ -239,6 +241,8 @@ def restore_dataset(input_root, workspace):
                 raise RuntimeError(f"Uploaded task data path is missing: {value}")
             target = workspace / relative
             if target.exists():
+                if source.is_file() and target.is_file() and source.read_bytes() == target.read_bytes():
+                    continue
                 raise RuntimeError(f"Uploaded task data conflicts with bundled task code: {value}")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
