@@ -421,7 +421,7 @@ class KaggleKernelManager:
         *,
         poll_interval=10.0,
         timeout_seconds=600.0,
-        max_consecutive_errors=5,
+        max_consecutive_errors=15,
     ):
         """Dataset upload is asynchronous; dispatch only after processing is ready."""
         deadline = time.monotonic() + timeout_seconds
