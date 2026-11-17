@@ -72,7 +72,7 @@ def _ignore_model_assets(directory, names):
 
 
 _KAGGLE_CODE_EXCLUDE_DIRS = {
-    ".git", ".ai-harness", "artifacts", "research", "storage", "dataset", "data", "assets",
+    ".git", ".ai-harness", "artifacts", "research", "storage", "dataset", "data",
     "__pycache__", ".pytest_cache", ".claude", ".cursor", ".agents", "tests", "jobs", "scratch", "prompts",
     "stage", "splits",
 }
