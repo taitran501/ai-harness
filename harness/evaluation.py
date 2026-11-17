@@ -1015,6 +1015,8 @@ def _validate_prediction_batch(spec, predictions, *, expected_ids, purpose):
                 raise PredictionContractError("Invalid multilabel predictions")
         elif st.classes:
             normalized_classes = set(_normalize_class_value(c) for c in st.classes)
+            if getattr(st, "condition", None) and getattr(st.condition, "fallback_value", None) is not None:
+                normalized_classes.add(_normalize_class_value(st.condition.fallback_value))
             normalized_array = _normalize_class_array(array)
             if not set(normalized_array).issubset(normalized_classes):
                 if (
