@@ -634,7 +634,7 @@ class KaggleKernelManager:
                 capsule_path = root / ".ai-harness/research_execution" / (exp_id + ".json")
                 if capsule_path.is_file():
                     tree_digest.update(capsule_path.read_bytes())
-                for tree in ("src", "configs"):
+                for tree in ("src", "configs", "assets", "splits"):
                     tree_dir = root / tree
                     if tree_dir.is_dir():
                         for p in sorted(tree_dir.rglob("*")):
@@ -646,7 +646,7 @@ class KaggleKernelManager:
                         tree_digest.update(p.name.encode("utf-8"))
                         tree_digest.update(p.read_bytes())
                 for child in sorted(root.iterdir()):
-                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
+                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs", "assets", "splits"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
                         for p in sorted(child.rglob("*")):
                             if p.is_file() and not _is_model_asset_path(p.relative_to(child)):
                                 tree_digest.update(p.name.encode("utf-8"))
@@ -693,7 +693,7 @@ class KaggleKernelManager:
             if cached_bytes is None:
                 bundle_base = Path(temp_stage) / "code_bundle"
                 bundle_base.mkdir(parents=True, exist_ok=True)
-                for rel in ("src", "configs"):
+                for rel in ("src", "configs", "assets", "splits"):
                     source = root / rel
                     if source.is_dir():
                         shutil.copytree(
@@ -706,7 +706,7 @@ class KaggleKernelManager:
                     if py_file.is_file() and not py_file.name.startswith(".") and not _is_model_asset_path(py_file):
                         shutil.copy2(py_file, bundle_base / py_file.name)
                 for child in root.iterdir():
-                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
+                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs", "assets", "splits"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
                         if any(sub.suffix == ".py" for sub in child.rglob("*.py") if "__pycache__" not in sub.parts):
                             shutil.copytree(
                                 child,
