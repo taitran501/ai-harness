@@ -796,7 +796,8 @@ class UniversalTaskSpec:
                 for ext in exts:
                     files.extend(cand_p.glob(ext))
                 if split == "train":
-                    files = [f for f in files if "test" not in f.name.lower() and "val" not in f.name.lower() and "dev" not in f.name.lower()]
+                    train_named = [f for f in files if "train" in f.name.lower()]
+                    files = train_named if train_named else [f for f in files if "test" not in f.name.lower() and "val" not in f.name.lower() and "dev" not in f.name.lower()]
                 if files:
                     return pd.concat([load_dataframe_file(f) for f in sorted(files)], ignore_index=True)
 
