@@ -738,10 +738,13 @@ def evaluate(spec: Any, truth: pd.DataFrame, predictions: Any) -> dict:
                 y = _normalize_class_array(y)
                 p = _normalize_class_array(p)
                 classes = [_normalize_class_value(c) for c in (st.classes or [])] or sorted(set(y))
-                if not set(y).issubset(classes):
-                    raise ValueError(f"Ground truth outside declared classes for {key}: found {set(y) - set(classes)} not in {classes}")
-                if not set(p).issubset(classes):
-                    raise ValueError(f"Invalid predicted class for {key}: found {set(p) - set(classes)} not in {classes}")
+                allowed_classes = set(classes)
+                if getattr(st, "condition", None) and getattr(st.condition, "fallback_value", None) is not None:
+                    allowed_classes.add(_normalize_class_value(st.condition.fallback_value))
+                if not set(y).issubset(allowed_classes):
+                    raise ValueError(f"Ground truth outside declared classes for {key}: found {set(y) - set(allowed_classes)} not in {allowed_classes}")
+                if not set(p).issubset(allowed_classes):
+                    raise ValueError(f"Invalid predicted class for {key}: found {set(p) - set(allowed_classes)} not in {allowed_classes}")
             else:
                 if (
                     p.shape != y.shape
