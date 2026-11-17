@@ -574,7 +574,7 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
             text=True,
         )
         if res.returncode != 0:
-            err_msg = res.stderr or res.stdout or f"Exited with code {res.returncode}"
+            err_msg = f"{res.stdout or ''}\n{res.stderr or ''}".strip() or f"Exited with code {res.returncode}"
             raise RuntimeError(f"Custom script execution failed:\n{err_msg}")
 
         # 4. Verify output artifacts
