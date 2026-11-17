@@ -48,23 +48,29 @@ _MODEL_WEIGHT_SUFFIXES = {
     ".safetensors",
     ".tflite",
     ".weights",
+    ".jsonl",
+    ".parquet",
+    ".arrow",
 }
-_MODEL_WEIGHT_DIRS = {"checkpoints", "hf_cache", "model_cache", "model_weights", "weights"}
+_MODEL_WEIGHT_DIRS = {
+    "checkpoints", "hf_cache", "model_cache", "model_weights", "weights",
+    "reference_planner", "gipformer-adapted",
+}
 
 
 def _is_model_asset_path(path: Path) -> bool:
     return path.suffix.casefold() in _MODEL_WEIGHT_SUFFIXES or any(
-        part.casefold() in _MODEL_WEIGHT_DIRS for part in path.parts[:-1]
+        part.casefold() in _MODEL_WEIGHT_DIRS for part in path.parts
     )
 
 
 def _ignore_model_assets(directory, names):
-    """Keep model binaries out of the Kaggle code ZIP; mount them as Datasets."""
+    """Keep model binaries and large raw data out of the Kaggle code ZIP; mount them as Datasets."""
     parent = Path(directory)
     ignored = []
     for name in names:
         path = parent / name
-        if path.is_dir() and name.casefold() in _MODEL_WEIGHT_DIRS:
+        if path.is_dir() and (name.casefold() in _MODEL_WEIGHT_DIRS or (parent.name == "assets" and name != "evidence")):
             ignored.append(name)
         elif path.is_file() and _is_model_asset_path(path):
             ignored.append(name)
@@ -74,7 +80,7 @@ def _ignore_model_assets(directory, names):
 _KAGGLE_CODE_EXCLUDE_DIRS = {
     ".git", ".ai-harness", "artifacts", "research", "storage", "dataset", "data",
     "__pycache__", ".pytest_cache", ".claude", ".cursor", ".agents", "tests", "jobs", "scratch", "prompts",
-    "stage", "splits",
+    "stage",
 }
 
 
