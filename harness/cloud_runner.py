@@ -271,15 +271,23 @@ def _prepare_remote_run(
     model_resource_plan = ModelResolver().plan_backend_resources(
         model_plan, backend, resource_scope
     )
-    fingerprint = dataset_fingerprint(project)
-    consent_store = UploadConsentStore(project)
     external_kaggle_dataset = data_config.get("kaggle_dataset_slug") if backend == "kaggle" else None
     requires_upload = backend == "modal" or not external_kaggle_dataset
-    if requires_upload and not consent_store.is_granted(backend, fingerprint["fingerprint"]):
-        raise ValueError(
-            f"Dataset upload is not approved for {backend} and this task/data fingerprint. "
-            f"Review it, then run `ai-harness cloud consent --provider {backend} --confirm-upload`."
-        )
+    if requires_upload:
+        fingerprint = dataset_fingerprint(project)
+        consent_store = UploadConsentStore(project)
+        if not consent_store.is_granted(backend, fingerprint["fingerprint"]):
+            raise ValueError(
+                f"Dataset upload is not approved for {backend} and this task/data fingerprint. "
+                f"Review it, then run `ai-harness cloud consent --provider {backend} --confirm-upload`."
+            )
+    else:
+        fingerprint = {
+            "fingerprint": "external_dataset",
+            "files": {},
+            "file_count": 0,
+            "task_id": project.manifest.get("task_id"),
+        }
     config_sha256 = hashlib.sha256(config.read_bytes()).hexdigest()
     return {
         "project": project,
