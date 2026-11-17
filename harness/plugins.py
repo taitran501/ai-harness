@@ -421,6 +421,39 @@ def validate_plugin_contract(plugin: TaskPlugin, raise_on_error: bool = True) ->
 def load_task_plugin(
     plugin_id: Optional[str], context: TaskPluginContext
 ) -> TaskPlugin:
+    # 1. Discover workspace-local TaskPlugin in project_root (e.g. src/plugin.py)
+    if context and getattr(context, "project_root", None):
+        root = Path(context.project_root)
+        candidates = [
+            root / "src" / "plugin.py",
+            root / "plugin.py",
+        ]
+        if plugin_id and plugin_id != "default":
+            candidates.extend([root / "src" / f"{plugin_id}.py", root / f"{plugin_id}.py"])
+        for candidate in candidates:
+            if candidate.is_file():
+                import runpy
+                try:
+                    mod = runpy.run_path(str(candidate))
+                    for item in mod.values():
+                        if (
+                            isinstance(item, type)
+                            and issubclass(item, TaskPlugin)
+                            and item not in (TaskPlugin, DeclarativeTaskPlugin)
+                        ):
+                            declared_id = getattr(item, "plugin_id", plugin_id or "default")
+                            if plugin_id in (None, "default", declared_id):
+                                plugin = (
+                                    item(context)
+                                    if "context" in inspect.signature(item.__init__).parameters
+                                    else item()
+                                )
+                                validate_plugin_contract(plugin, raise_on_error=True)
+                                return plugin
+                except Exception as exc:
+                    if plugin_id and plugin_id != "default":
+                        raise TaskPluginError(f"Could not load workspace plugin from '{candidate}': {exc}") from exc
+
     if not plugin_id or plugin_id == "default":
         return DeclarativeTaskPlugin(context)
 
