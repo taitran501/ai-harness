@@ -820,9 +820,9 @@ def run_via_kaggle(
 
         def _do_push():
             p = subprocess.run(cmd, cwd=str(project.root), capture_output=True, text=True)
-            if p.returncode != 0:
-                out = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-                print(f"[Kaggle push retry notice]: {out}", flush=True)
+            out = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+            print(f"[Kaggle push output]: {out}", flush=True)
+            if p.returncode != 0 or "error" in out.lower() or "exception" in out.lower():
                 raise RuntimeError(f"Kaggle push failed with code {p.returncode}: {out}")
             return p
 
