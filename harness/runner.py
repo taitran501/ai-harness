@@ -1134,7 +1134,10 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
                 if isinstance(p_val, (list, np.ndarray)) and st.task_type == "multilabel_classification":
                     test_out["pred_" + target] = [json.dumps(np.asarray(x).tolist()) for x in p_val]
                 elif isinstance(p_val, (list, np.ndarray)):
-                    test_out["pred_" + target] = np.asarray(p_val).tolist()
+                    try:
+                        test_out["pred_" + target] = np.asarray(p_val).tolist()
+                    except ValueError:
+                        test_out["pred_" + target] = [json.dumps(x) if not isinstance(x, (int, float, str)) else x for x in p_val]
                 else:
                     test_out["pred_" + target] = p_val.item() if hasattr(p_val, "item") else p_val
                 raw_col = st.column or target
