@@ -1095,9 +1095,20 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
                             if order:
                                 counts = {c: s_preds.count(c) for c in order}
                                 voted.append(max(order, key=lambda c: counts[c]))
+                            elif len(s_preds) == 1:
+                                voted.append(s_preds[0])
                             else:
                                 from collections import Counter
-                                voted.append(Counter(s_preds).most_common(1)[0][0])
+
+                                def _to_hashable(val):
+                                    if isinstance(val, (list, dict)):
+                                        return json.dumps(val, sort_keys=True)
+                                    return val
+
+                                h_preds = [_to_hashable(x) for x in s_preds]
+                                most_common_h = Counter(h_preds).most_common(1)[0][0]
+                                idx = h_preds.index(most_common_h)
+                                voted.append(s_preds[idx])
                         final_test_pred["pred_" + target] = voted
 
             validate_prediction_batch(self.task_spec, final_test_pred, expected_ids=test_df[id_col], purpose="test")
