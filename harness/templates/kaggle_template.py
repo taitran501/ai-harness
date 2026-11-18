@@ -394,7 +394,7 @@ class KaggleKernelManager:
         """
         try:
             proc = subprocess.run(
-                ["kaggle", "kernels", "list", "--mine", "-v", "1"],
+                ["kaggle", "kernels", "list", "--mine", "--page-size", "1"],
                 capture_output=True,
                 text=True,
                 timeout=60,
