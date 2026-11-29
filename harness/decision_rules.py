@@ -862,6 +862,29 @@ def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, 
             return selected_score(result)
         if rule.metric["scope"] == "primary" and rule.metric["name"] in F1_METRICS:
             scorer = _prepare_f1(task_spec, a, b) or scorer
+
+        if (rule.metric["scope"] == "subtask" and rule.metric["name"] == "macro_f1" and
+                not any(item["cfg"].get("paths", {}).get("metrics_evaluator") for item in (a, b))):
+            prepare = getattr(a["plugin"], "prepare_subtask_macro_f1", None)
+            if prepare:
+                prepared = {}
+                rows = np.arange(len(a["truth"]))
+                check_rows = np.repeat(rows[::2], 2)
+                for item, expected in ((a, cs), (b, bs)):
+                    frame = item["frame"]
+                    predictions = build_variant_predictions(frame, task_spec)
+                    try:
+                        fast = prepare(item["context"], item["truth"], predictions, rule.metric["subtask_id"])
+                        if (fast is None or fast(rows) != expected
+                                or fast(check_rows) != scorer(a["truth"], frame, check_rows)):
+                            break
+                    except (ValueError, KeyError, IndexError, TypeError, ZeroDivisionError):
+                        break
+                    prepared[id(frame)] = fast
+                if len(prepared) == 2:
+                    def scorer(truth, frame, indices):
+                        return prepared[id(frame)](indices)
+
         # Exact additive metrics avoid rebuilding DataFrames and unrelated metric
         # diagnostics on every resample. Custom scorers and routing keep the full
         # plugin adapter. Verify the fast adapter against both recomputed scores.

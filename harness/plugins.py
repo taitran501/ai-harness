@@ -64,6 +64,14 @@ class TaskPlugin:
     ) -> Dict[str, Any]:
         return context.task_spec.evaluate_predictions(ground_truth, predictions)
 
+    def prepare_subtask_macro_f1(self, context, truth, predictions, subtask_id):
+        """Optionally prepare an exact Macro-F1 scorer taking resampled row indices.
+
+        Return None to use full evaluation. The scorer must preserve the
+        evaluator's label order, routing, and unsupported-resample behavior.
+        """
+        return None
+
     def validate_training_data(
         self, context: TaskPluginContext, data: pd.DataFrame
     ) -> None:
