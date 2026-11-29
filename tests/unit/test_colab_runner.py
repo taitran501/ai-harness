@@ -100,6 +100,37 @@ class TestColabRunner(unittest.TestCase):
         self.assertEqual(report["info"]["train_files"], 1)
         self.assertFalse(any("no target column declared" in warning for warning in report["warnings"]))
 
+    def test_artifact_publication_uses_the_workspace_local_scorer(self):
+        root, config = make_workspace(root_path=self.root / "local_scorer")
+        (root / "plugin.py").write_text(
+            "from harness.plugins import TaskPlugin\n"
+            "class LocalScorer(TaskPlugin):\n"
+            "    plugin_id = 'workspace_scorer'\n"
+            "    def evaluate_predictions(self, context, ground_truth, predictions):\n"
+            "        return {'primary_score': 0.5}\n",
+            encoding="utf-8",
+        )
+        project = HarnessProject.discover(root, config)
+        self.assertEqual(project.plugin_id, "default")
+        context = {
+            "project": project, "exp_id": "exp001", "task_id": "fixture-task", "config_sha256": "sha",
+            "fingerprint": {"fingerprint": "data"}, "model_resource_plan": SimpleNamespace(required_sources=[]),
+            "runtime": {"core": {"version": "1"}, "plugin": {"id": "default"}},
+        }
+        with (
+            patch("harness.cloud_runner._prepare_remote_run", return_value=context),
+            patch("harness.cloud_runner._sync_completed_run", return_value={}),
+            patch("harness.colab_runner._stage_bundle", return_value=Path("staged.zip")),
+            patch("harness.colab_runner.shutil.which", return_value="colab"),
+            patch("harness.colab_runner._file_sha256", return_value="sha"),
+            patch("harness.colab_runner.subprocess.run"),
+            patch("harness.colab_runner._extract_result"),
+            patch("harness.colab_runner.publish_run_artifacts") as publish,
+        ):
+            self.assertTrue(run_via_colab("exp001.yaml")["identity_verified"])
+
+        self.assertEqual(publish.call_args.kwargs["plugin"].plugin_id, "workspace_scorer")
+
     def test_failed_transfer_releases_session_and_never_publishes(self):
         project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")
         context = {

@@ -19,6 +19,7 @@ from harness.cloud_probe import probe_arguments, probe_relative_path, verify_pro
 from harness.data_bundle import BLOCKED_PATH_PARTS, stage_declared_data
 from harness.hook_ref import ensure_hook_project_roots_on_sys_path
 from harness.job_state import JOB_ID_PATTERN, update_worker_state
+from harness.plugins import TaskPluginContext, load_task_plugin
 from harness.task_spec import load_active_task_spec
 
 COLAB_GPUS = ("T4", "L4", "G4", "H100", "A100")
@@ -251,10 +252,15 @@ def run_via_colab(
         destination = project.root / relative_artifacts
         ensure_hook_project_roots_on_sys_path(project.root)
         spec = load_active_task_spec(project.task_config_path)
+        plugin_id = project.plugin_id or "default"
+        plugin = load_task_plugin(
+            plugin_id, TaskPluginContext(project.root, project.task_config_path, spec, plugin_id),
+        )
         if probe_spec:
             result.update(verify_probe_artifacts(source, expected=identity, selection=probe_spec))
         publish_run_artifacts(
-            source, destination, task_spec=spec, expected=identity, project_root=project.root,
+            source, destination, task_spec=spec, plugin=plugin, expected=identity,
+            project_root=project.root,
             run_kind="probe" if probe_spec else "full",
         )
         if not probe_spec:
