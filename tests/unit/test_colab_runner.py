@@ -114,12 +114,14 @@ class TestColabRunner(unittest.TestCase):
         self.assertEqual(project.plugin_id, "default")
         context = {
             "project": project, "exp_id": "exp001", "task_id": "fixture-task", "config_sha256": "sha",
+            "config_rel": "configs/exp001.yaml", "cfg": {"research": {"decision_rule_id": "fixture-rule"}},
             "fingerprint": {"fingerprint": "data"}, "model_resource_plan": SimpleNamespace(required_sources=[]),
             "runtime": {"core": {"version": "1"}, "plugin": {"id": "default"}},
         }
         with (
             patch("harness.cloud_runner._prepare_remote_run", return_value=context),
             patch("harness.cloud_runner._sync_completed_run", return_value={}),
+            patch("harness.decision_rules.prepare_remote_research") as prepare,
             patch("harness.colab_runner._stage_bundle", return_value=Path("staged.zip")),
             patch("harness.colab_runner.shutil.which", return_value="colab"),
             patch("harness.colab_runner._file_sha256", return_value="sha"),
@@ -130,11 +132,13 @@ class TestColabRunner(unittest.TestCase):
             self.assertTrue(run_via_colab("exp001.yaml")["identity_verified"])
 
         self.assertEqual(publish.call_args.kwargs["plugin"].plugin_id, "workspace_scorer")
+        prepare.assert_called_once_with(project, "configs/exp001.yaml", effective_config=context["cfg"])
 
     def test_failed_transfer_releases_session_and_never_publishes(self):
         project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")
         context = {
             "project": project, "exp_id": "exp001", "task_id": "dummy", "config_sha256": "sha",
+            "config_rel": "configs/exp001.yaml", "cfg": {},
             "fingerprint": {"fingerprint": "data"}, "model_resource_plan": SimpleNamespace(required_sources=[]),
             "runtime": {"core": {"version": "1"}, "plugin": {"id": "default"}},
         }
@@ -151,6 +155,7 @@ class TestColabRunner(unittest.TestCase):
             patch("harness.colab_runner.shutil.which", return_value="colab"),
             patch("harness.colab_runner._file_sha256", return_value="sha"),
             patch("harness.colab_runner.subprocess.run", side_effect=cloud_cli),
+            patch("harness.decision_rules.prepare_remote_research"),
         ):
             with self.assertRaises(subprocess.CalledProcessError):
                 run_via_colab("exp001.yaml")

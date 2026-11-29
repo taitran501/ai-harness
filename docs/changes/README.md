@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-11-29 | Prepare preregistered comparisons for Colab | Local worktree | [Colab research dispatch](2026-11-29-colab-research-dispatch.md) |
 | 2026-11-29 | Verify Colab artifacts with workspace-local scorers | Local worktree | [2026-11-29-colab-workspace-scorer](2026-11-29-colab-workspace-scorer.md) |
 | 2026-11-29 | Add Google Colab execution | Working tree | [2026-11-29-colab-backend](2026-11-29-colab-backend.md) |
 | 2026-11-17 | Workspace-local task plugin discovery | Working tree | [2026-11-17-workspace-local-task-plugin-discovery](2026-11-17-workspace-local-task-plugin-discovery.md) |

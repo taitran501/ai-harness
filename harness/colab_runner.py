@@ -176,6 +176,9 @@ def run_via_colab(
         raise ValueError("Unsafe Colab experiment ID.")
     if context["model_resource_plan"].required_sources:
         raise ValueError("Colab does not support mounted model assets. Use a supported backend for this model plan.")
+    if not dry_run and probe_spec is None:
+        from harness.decision_rules import prepare_remote_research
+        prepare_remote_research(project, context["config_rel"], effective_config=context["cfg"])
     run_id = job_id or f"job_colab_{uuid.uuid4().hex}"
     session = f"aih-{uuid.uuid4().hex[:20]}"
     relative_run = probe_relative_path(exp_id, run_id) if probe_spec else Path(exp_id)
