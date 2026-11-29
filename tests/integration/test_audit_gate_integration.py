@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from harness.task_spec import SubtaskSpec, UniversalTaskSpec
+from harness.task_spec import ConditionalRoutingRule, SubtaskSpec, UniversalTaskSpec
 from tools.audit_gate import (
     align_prediction_frames,
     audit_prediction_integrity,
@@ -427,6 +427,18 @@ class TestAuditGatePredictionIntegrity(unittest.TestCase):
         df_invalid = pd.DataFrame({"id": [1, 2], "pred_target": ["cat", "elephant"]})
         errors = audit_prediction_integrity(df_invalid, spec=spec)
         self.assertTrue(any("outside declared classes" in e for e in errors))
+
+    def test_conditional_class_fallback_requires_inactive_parent(self):
+        spec = make_task_spec("multiclass_classification", classes=["group", "individual"])
+        spec.subtasks["target"].condition = ConditionalRoutingRule("parent", "not_in", ["no"], "none")
+        spec.subtasks["parent"] = SubtaskSpec("parent", "Parent", "binary_classification",
+                                             column="hate", classes=["yes", "no"])
+        frame = pd.DataFrame({"id": [1, 2], "pred_hate": ["no", "yes"], "pred_target": ["none", "group"]})
+        self.assertEqual(audit_prediction_integrity(frame, spec=spec), [])
+        for predictions in (["none", "none"], ["unknown", "group"]):
+            with self.subTest(predictions=predictions):
+                errors = audit_prediction_integrity(frame.assign(pred_target=predictions), spec=spec)
+                self.assertIn("invalid values outside declared classes: target", errors)
 
 
 # ---------------------------------------------------------------------------
