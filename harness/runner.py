@@ -84,7 +84,7 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
         self.project_root = self.project.root
         self.task_spec = load_active_task_spec(self.project.task_config_path)
         for backend in (getattr(args, "backend", None), self.task_spec.execution_backend):
-            if backend is not None and (not isinstance(backend, str) or backend.strip().lower() not in {"local", "modal", "kaggle"}):
+            if backend is not None and (not isinstance(backend, str) or backend.strip().lower() not in {"local", "modal", "kaggle", "colab"}):
                 raise ValueError(f"Unknown execution backend: {backend!r}")
         self.cfg = resolve_effective_config(self.project, cfg, args)
         self.config_path, self.args = config_path, args
@@ -1221,7 +1221,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--backend",
         type=str,
         default=None,
-        choices=["local", "modal", "kaggle"],
+        choices=["local", "modal", "kaggle", "colab"],
         help=(
             "Execution backend. Omit to use the task contract default "
             "(task.execution.backend) when declared, else 'local'. A locked "
@@ -1246,8 +1246,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--gpu",
         type=str,
-        default="A10",
-        help="Target GPU type for cloud backends (e.g. Modal: A10, A100, H100, T4, L4)",
+        help="Cloud accelerator (Modal default A10, Colab default L4)",
     )
     return parser
 
@@ -1267,7 +1266,7 @@ def resolve_cli_backend(
     (raises ValueError; the CLI translates that into a parser error).
     """
     for backend in (requested, contract_backend):
-        if backend is not None and (not isinstance(backend, str) or backend.strip().lower() not in {"local", "modal", "kaggle"}):
+        if backend is not None and (not isinstance(backend, str) or backend.strip().lower() not in {"local", "modal", "kaggle", "colab"}):
             raise ValueError(f"Unknown execution backend: {backend!r}")
     contract_backend = contract_backend.strip().lower() if contract_backend is not None else None
     if requested is None:
@@ -1325,8 +1324,8 @@ def is_local_only_run(args, cfg_doc: Optional[Dict[str, Any]] = None) -> bool:
 
 
 def validate_cloud_probe_boundary(args, cfg_doc):
-    """Only attached bounded Modal probes have selection-aware artifact import."""
-    if (getattr(args, 'backend', None) in {'modal', 'kaggle'}
+    """Only attached bounded Modal and Colab probes have selection-aware import."""
+    if (getattr(args, 'backend', None) in {'modal', 'kaggle', 'colab'}
             and is_local_only_run(args, cfg_doc)):
         if getattr(args, 'backend', None) == 'kaggle':
             if not getattr(args, 'dry_run', False):
@@ -1413,7 +1412,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"[ai-harness] backend from task contract: {args.backend}"
             + (" (execution.locked: true)" if backend_locked else "")
         )
-    elif is_smoke_run and backend_locked and contract_backend:
+    elif (
+        is_smoke_run and backend_locked and contract_backend
+        and args.backend == "local" and not inside_remote_kernel
+    ):
         print(
             f"[ai-harness] smoke run staying local despite backend lock "
             f"(contract backend: {contract_backend})"
@@ -1424,7 +1426,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    # If backend is modal or kaggle, delegate to cloud runner
+    # Dispatch remote runs through the selected provider.
     if args.backend == "modal":
         from harness.cloud_runner import run_via_modal
 
@@ -1432,12 +1434,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             config_path=str(config_path),
             project_root=project.root,
             job_id=getattr(args, "job_id", None),
-            gpu=getattr(args, "gpu", "A10"),
+            gpu=args.gpu or "A10",
             detach=getattr(args, "detach", False),
             dry_run=getattr(args, "dry_run", False),
             effective_config=effective_cfg,
             base_config=getattr(args, "base_config", None),
             probe_spec=remote_probe_spec,
+        )
+        return 0
+    elif args.backend == "colab":
+        from harness.colab_runner import run_via_colab
+
+        run_via_colab(
+            config_path=str(config_path), project_root=project.root,
+            job_id=args.job_id, gpu=args.gpu, dry_run=args.dry_run, detach=args.detach,
+            effective_config=effective_cfg, base_config=args.base_config, probe_spec=remote_probe_spec,
         )
         return 0
     elif args.backend == "kaggle":

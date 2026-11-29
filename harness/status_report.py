@@ -570,6 +570,22 @@ def _task_capabilities_section(
             "state": "unprobed",
             "reason": "Cloud environment inspection disabled (--no-cloud)",
         }
+    elif cloud_backend == "colab":
+        from harness.cloud_policy import provider_preflight
+
+        colab = provider_preflight(project, "colab")
+        reason = None
+        if not colab["cli_installed"]:
+            reason = "Colab CLI not installed"
+        elif not colab["authenticated"]:
+            reason = "Colab CLI authentication unavailable"
+        elif colab["internet"] is False:
+            reason = "Colab cannot enforce offline execution"
+        elif not colab["dataset"]["upload_consent"]:
+            reason = "Current task data has no Colab upload consent"
+        capabilities["cloud_execution"] = {"state": "blocked" if reason else "ready", "backend": "colab"}
+        if reason:
+            capabilities["cloud_execution"]["reason"] = reason
     else:
         from harness.environment_detector import EnvironmentDetector
         env = EnvironmentDetector.get_full_status()

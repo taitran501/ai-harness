@@ -78,7 +78,7 @@ def resolve_remote_runtime(project: HarnessProject) -> Dict[str, Any]:
     declared = plugin.remote_runtime_manifest(context)
     if not isinstance(declared, dict):
         raise ValueError(
-            f"Task plugin `{plugin_id}` must implement remote_runtime_manifest() before Kaggle or Modal execution."
+            f"Task plugin `{plugin_id}` must implement remote_runtime_manifest() before cloud execution."
         )
     distribution = declared.get("distribution")
     version = declared.get("version") or plugin.version

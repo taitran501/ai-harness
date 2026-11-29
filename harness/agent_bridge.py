@@ -719,7 +719,7 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
                 f"'{requested}' was requested. Run 'ai-harness set-backend {requested} --unlock' "
                 f"or change the contract via update_task_contract."
             )
-        if effective not in {"local", "kaggle", "modal"}:
+        if effective not in {"local", "kaggle", "modal", "colab"}:
             raise ValueError(f"Unsupported execution backend: {effective!r}")
         return effective, locked
 
@@ -1816,7 +1816,7 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
         if (
             max_cloud is not None
             and action == TypedActionName.RUN_FULL_VALIDATION.value
-            and backend in ("modal", "kaggle")
+            and backend in ("modal", "kaggle", "colab")
         ):
             if int(usage.get("cloud_runs", 0)) >= int(max_cloud):
                 return (

@@ -311,10 +311,11 @@ def main(argv: list[str] | None = None) -> int:
                             help="UTF-8 JSON object file, absolute or relative to project root (PowerShell friendly)")
     act_p.add_argument(
         "--backend",
-        choices=["local", "modal", "kaggle"],
+        choices=["local", "modal", "kaggle", "colab"],
         default=None,
         help="Execution backend override for run_full_validation",
     )
+    act_p.add_argument("--gpu", default=None, help="Cloud accelerator for run_full_validation")
     act_p.add_argument(
         "--user-approved",
         action="store_true",
@@ -465,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
                 params[field] = getattr(args, field)
         if args.backend:
             params["backend"] = args.backend
+        if args.gpu:
+            params["gpu"] = args.gpu
 
         sess, obs = bridge.execute_action(
             action=act_name,

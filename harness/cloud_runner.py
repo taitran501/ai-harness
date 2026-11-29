@@ -253,6 +253,8 @@ def _prepare_remote_run(
     task = task_doc.get("task", task_doc)
     data_config = task.get("data_config") or task.get("data") or {}
     task_runtime = task.get("runtime") or {}
+    if backend == "colab" and task_runtime.get("enable_internet") is False:
+        raise ValueError("Colab cannot enforce the task's offline runtime requirement.")
     resource_scope = {
         "root": project.root,
         "task": task,
@@ -871,16 +873,17 @@ def run_via_kaggle(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="AI-Harness Cloud GPU Dispatcher")
-    parser.add_argument("--backend", choices=["modal", "kaggle"], default="modal")
+    parser.add_argument("--backend", choices=["modal", "kaggle", "colab"], default="modal")
+    parser.add_argument("--dry-run", action="store_true", help="Stage a cloud plan without launching it")
     parser.add_argument("--config", required=True, help="Path to experiment config YAML")
     parser.add_argument("--base-config", default=None, help="Optional base config inherited by the experiment")
     parser.add_argument("--project-root", default=None, help="Attached task workspace")
     parser.add_argument("--task-config", default=None, help="Task YAML path inside the workspace")
     parser.add_argument("--job-id", default=None, help="Stable local/cloud job identity")
     parser.add_argument("--poll-interval", type=float, default=10.0, help="Kaggle status polling interval in seconds")
-    parser.add_argument("--timeout-seconds", type=float, default=86400.0, help="Maximum Kaggle kernel wait")
+    parser.add_argument("--timeout-seconds", type=float, default=86400.0, help="Maximum remote execution wait in seconds")
     parser.add_argument("--keep-staging", action="store_true", help="Retain staging for debugging")
-    parser.add_argument("--gpu", default="A10", help="Modal GPU type (A10, A100, H100, T4, L4)")
+    parser.add_argument("--gpu", help="Accelerator (Modal default A10, Colab default L4)")
     parser.add_argument("--detach", action="store_true", help="Run Modal job in detached cloud mode without blocking local terminal")
     parser.add_argument(
         "--auto-submit",
@@ -907,16 +910,25 @@ def main() -> None:
         if args.backend == "modal":
             run_via_modal(
                 args.config,
-                gpu=args.gpu,
+                gpu=args.gpu or "A10",
                 project_root=project.root,
                 job_id=args.job_id,
                 keep_staging=args.keep_staging,
                 detach=args.detach,
                 base_config=args.base_config,
+                dry_run=args.dry_run,
+            )
+        elif args.backend == "colab":
+            from harness.colab_runner import run_via_colab
+
+            run_via_colab(
+                args.config, project_root=project.root, job_id=args.job_id, gpu=args.gpu,
+                detach=args.detach, base_config=args.base_config, dry_run=args.dry_run,
+                timeout_seconds=args.timeout_seconds,
             )
         else:
             run_via_kaggle(
-                args.config, project_root=project.root, job_id=args.job_id,
+                args.config, project_root=project.root, job_id=args.job_id, dry_run=args.dry_run,
                 poll_interval=args.poll_interval, timeout_seconds=args.timeout_seconds,
                 keep_staging=args.keep_staging, base_config=args.base_config,
             )

@@ -1,0 +1,130 @@
+"""Regression tests for Colab dispatch, transport and probe isolation."""
+
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import yaml
+
+from harness.cloud_policy import dataset_fingerprint
+from harness.colab_runner import _extract_result, _stage_bundle, run_via_colab
+from harness.project import HarnessProject
+from harness.runner import build_parser, resolve_cli_backend, validate_cloud_probe_boundary
+from harness.task_validate import validate_task
+from tests.fixtures import make_workspace, task_document
+
+
+class TestColabRunner(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_contract_lock_and_explicit_probe_bounds(self):
+        self.assertEqual(resolve_cli_backend(None, "colab", True, False), "colab")
+        self.assertEqual(resolve_cli_backend(None, "colab", True, True), "local")
+        with self.assertRaisesRegex(ValueError, "Backend lock violation"):
+            resolve_cli_backend("kaggle", "colab", True, False)
+        parser = build_parser()
+        args = parser.parse_args(["--config", "exp.yaml", "--backend", "colab", "--debug", "--fold", "0"])
+        self.assertEqual(validate_cloud_probe_boundary(args, {}), {"fold": 0, "sample_limit": 50})
+        args.detach = True
+        with self.assertRaisesRegex(ValueError, "attached execution"):
+            validate_cloud_probe_boundary(args, {})
+        args.detach, args.fold = False, None
+        with self.assertRaisesRegex(ValueError, "explicit fold"):
+            validate_cloud_probe_boundary(args, {})
+
+    def test_bundle_stages_only_selected_code_configs_and_consented_data(self):
+        doc = task_document()
+        root, config = make_workspace(root_path=self.root / "task", task=doc)
+        project = HarnessProject.discover(root, config)
+        exp = {"experiment": {"id": "exp001"}, "execution": {"mode": "script", "entrypoint": "fit.py"}}
+        (root / "configs/exp001.yaml").write_text(yaml.safe_dump(exp), encoding="utf-8")
+        (root / "configs/another.yaml").write_text("other: true", encoding="utf-8")
+        (root / ".env").write_text("TEST_SECRET=fixture", encoding="utf-8")
+        (root / "fit.py").write_text("pass\n", encoding="utf-8")
+        context = {
+            "project": project, "config_rel": "configs/exp001.yaml", "base_config_rel": None,
+            "cfg": exp, "fingerprint": dataset_fingerprint(project), "task": doc["task"],
+            "runtime": {"bundle_files": [], "plugin": {}},
+        }
+        identity = {"exp_id": "exp001", "job_id": "job_test"}
+        stage = self.root / "staging"
+        stage.mkdir()
+        bundle = _stage_bundle(context, stage, identity, Path("result"), None, "L4")
+        with zipfile.ZipFile(bundle) as archive:
+            names = set(archive.namelist())
+        self.assertTrue({"fit.py", "configs/exp001.yaml", "dataset/train.csv",
+                         ".ai-harness/project.yaml", "harness/runner.py", "colab-run.json"} <= names)
+        self.assertNotIn(".env", names)
+        self.assertNotIn("configs/another.yaml", names)
+        self.assertFalse(any(name.endswith(".pyc") for name in names))
+
+        (root / "dataset/train.csv").write_text("id,text,label\n0,changed,0\n", encoding="utf-8")
+        stage = self.root / "changed"
+        stage.mkdir()
+        with self.assertRaisesRegex(ValueError, "changed after upload consent"):
+            _stage_bundle(context, stage, identity, Path("result"), None, "L4")
+
+    def test_rejects_unsafe_result_members_before_extraction(self):
+        for name in ("../escape", "/escape", "C:/escape", "folder\\escape", "NUL"):
+            with self.subTest(name=name):
+                archive = self.root / "result.zip"
+                with zipfile.ZipFile(archive, "w") as result:
+                    result.writestr("artifact_manifest.json", "{}")
+                    # ZipInfo construction normalizes backslashes on Windows.
+                    member = zipfile.ZipInfo("fixture")
+                    member.filename = name
+                    result.writestr(member, "bad")
+                destination = self.root / "extract"
+                with self.assertRaisesRegex(ValueError, "Unsafe Colab artifact"):
+                    _extract_result(archive, destination)
+                self.assertFalse(destination.exists())
+
+    def test_task_validator_accepts_directory_and_multilabel_columns(self):
+        document = task_document(train_path="dataset/")
+        document["task"]["execution"] = {"backend": "colab", "locked": True}
+        document["task"]["subtasks"] = [{
+            "id": "identity", "column_prefix": "identity_", "labels": ["a", "b"],
+            "task_type": "multilabel_classification", "primary_metric": "accuracy",
+        }]
+        root, spec = make_workspace(root_path=self.root / "directory", task=document)
+        (root / "dataset/sample_dev.tsv").write_text("id\ttext\n0\tfixture\n", encoding="utf-8")
+        report = validate_task(spec, root)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["info"]["train_files"], 1)
+        self.assertFalse(any("no target column declared" in warning for warning in report["warnings"]))
+
+    def test_failed_transfer_releases_session_and_never_publishes(self):
+        project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")
+        context = {
+            "project": project, "exp_id": "exp001", "task_id": "dummy", "config_sha256": "sha",
+            "fingerprint": {"fingerprint": "data"}, "model_resource_plan": SimpleNamespace(required_sources=[]),
+            "runtime": {"core": {"version": "1"}, "plugin": {"id": "default"}},
+        }
+        calls = []
+
+        def cloud_cli(argv, **kwargs):
+            calls.append(argv)
+            if argv[1] == "upload":
+                raise subprocess.CalledProcessError(1, argv)
+
+        with (
+            patch("harness.cloud_runner._prepare_remote_run", return_value=context),
+            patch("harness.colab_runner._stage_bundle", return_value=Path("staged.zip")),
+            patch("harness.colab_runner.shutil.which", return_value="colab"),
+            patch("harness.colab_runner._file_sha256", return_value="sha"),
+            patch("harness.colab_runner.subprocess.run", side_effect=cloud_cli),
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                run_via_colab("exp001.yaml")
+
+        self.assertEqual([argv[1] for argv in calls], ["new", "upload", "stop"])
+        self.assertEqual(len({argv[3] for argv in calls}), 1)
+        self.assertEqual(calls[0][-2:], ["--gpu", "L4"])
+        self.assertFalse(project.artifacts_dir.exists())

@@ -134,13 +134,13 @@ Declares **where** `run_full_validation` executes by default and whether other b
 task:
   # ... name, primary_metric, data_config ...
   execution:
-    backend: kaggle   # local | kaggle | modal
+    backend: kaggle   # local | kaggle | modal | colab
     locked: true      # reject any other backend
 ```
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `execution.backend` | `string` | No | `local` | Default execution backend for `run_full_validation`: `local`, `kaggle`, or `modal`. An explicit `--backend` param still overrides unless locked. |
+| `execution.backend` | `string` | No | `local` | Default execution backend for `run_full_validation`: `local`, `kaggle`, `modal`, or `colab`. An explicit `--backend` param still overrides unless locked. |
 | `execution.locked` | `bool` | No | `false` | When `true`, `run_full_validation` (and the session budget guards) reject any backend other than `execution.backend` with a `Backend lock violation` error. The Context Packet HUD surfaces `Execution Backend: <BACKEND> LOCKED`. |
 
 Notes:
