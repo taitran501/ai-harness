@@ -202,6 +202,11 @@ def run_via_colab(
     if context["model_resource_plan"].required_sources:
         raise ValueError("Colab does not support mounted model assets. Use a supported backend for this model plan.")
     hf_token = _colab_hf_token(context.get("task") or {}, dry_run=dry_run)
+    if hf_token:
+        from importlib.util import find_spec
+
+        if find_spec("cryptography") is None:
+            raise RuntimeError("Install ai-harness[colab] before forwarding HF_TOKEN.")
     if not dry_run and probe_spec is None:
         from harness.decision_rules import prepare_remote_research
         prepare_remote_research(project, context["config_rel"], effective_config=context["cfg"])
@@ -280,12 +285,15 @@ def run_via_colab(
                 key_setup.write_text(
                     setup +
                     "sys.path.insert(0, str(workspace))\n"
+                    "from importlib.util import find_spec\n"
+                    "if find_spec('cryptography') is None:\n"
+                    "    subprocess.run([sys.executable, '-m', 'pip', 'install', 'cryptography>=41'], check=True)\n"
                     "from harness.colab_secret import generate_key\n"
                     f"generate_key({private_key!r}, {public_key!r})\n",
                     encoding="utf-8",
                 )
-                subprocess.run([executable, "exec", "-s", session, "-f", str(key_setup)],
-                               env=cli_env, check=True, timeout=120)
+                subprocess.run([executable, "exec", "-s", session, "-f", str(key_setup), "--timeout", "0"],
+                               env=cli_env, check=True, timeout=180)
                 local_public = stage / "public.pem"
                 subprocess.run([executable, "download", "-s", session, public_key, str(local_public)],
                                env=cli_env, check=True, timeout=120)

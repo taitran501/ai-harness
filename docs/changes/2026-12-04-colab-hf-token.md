@@ -20,7 +20,7 @@ task:
       forward_hf_token: true
 ```
 
-Export a scoped read token as `HF_TOKEN` in the dispatcher environment. This path uses the Colab CLI and `cryptography` in both Python environments. Dry-runs can stage the bundle without a token.
+Export a scoped read token as `HF_TOKEN` in the dispatcher environment. Install `ai-harness[colab]` for the dispatcher dependency and install the Colab CLI separately. The bootstrap installs `cryptography` in the worker when needed. Dry-runs can stage the bundle without a token.
 
 Use `task.runtime.colab.bundle_files` to list workspace-relative Python modules outside the standard source directories that the worker needs.
 
