@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from textwrap import indent
 import uuid
 import zipfile
 
@@ -33,7 +34,7 @@ def _colab_hf_token(task, *, dry_run):
     if not forward or dry_run:
         return None
     token = os.environ.get("HF_TOKEN", "")
-    # OAuth access tokens are opaque. Only enforce the single-line ASCII transport.
+    # OAuth access tokens are opaque. Accept visible ASCII without line breaks.
     if not re.fullmatch(r"[!-~]+", token):
         raise ValueError("Set a valid HF_TOKEN in the dispatcher's environment before starting Colab.")
     return token
@@ -201,8 +202,6 @@ def run_via_colab(
     if context["model_resource_plan"].required_sources:
         raise ValueError("Colab does not support mounted model assets. Use a supported backend for this model plan.")
     hf_token = _colab_hf_token(context.get("task") or {}, dry_run=dry_run)
-    if hf_token and not shutil.which("ssh"):
-        raise RuntimeError("Forwarding HF_TOKEN to Colab requires an OpenSSH client.")
     if not dry_run and probe_spec is None:
         from harness.decision_rules import prepare_remote_research
         prepare_remote_research(project, context["config_rel"], effective_config=context["cfg"])
@@ -236,16 +235,10 @@ def run_via_colab(
         # The upload parent already exists. The runtime's workspace is per job.
         remote_bundle = f"{remote}.zip"
         remote_result = f"{remote}-result.zip"
-        remote_launcher = f"{remote}-launch.py"
-        credentials = (
-            "token = sys.stdin.readline().rstrip('\\r\\n')\n"
-            "if not token:\n"
-            "    raise RuntimeError('HF_TOKEN was not received over SSH stdin')\n"
-            "os.environ['HF_TOKEN'] = token\n"
-            if hf_token else "token = None\n"
-        )
+        private_key = f"{remote}-private.pem"
+        public_key = f"{remote}-public.pem"
         launcher = stage / "launch.py"
-        launcher.write_text(
+        setup = (
             "import hashlib, os, subprocess, sys, zipfile\nfrom pathlib import Path, PureWindowsPath\n"
             f"workspace = Path({remote!r})\nworkspace.mkdir()\n"
             f"archive = Path({remote_bundle!r})\n"
@@ -255,15 +248,18 @@ def run_via_colab(
             "with zipfile.ZipFile(archive) as bundle:\n"
             "    bundle.extractall(workspace)\n"
             "os.chdir(workspace)\n"
-            f"{credentials}"
+        )
+        launch = (
             f"command = [sys.executable, '-u', '-m', 'harness.colab_runtime', {remote_result!r}]\n"
+            "env = os.environ.copy()\n"
+            "if token:\n"
+            "    env['HF_TOKEN'] = token\n"
             "with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,\n"
-            "                      text=True, encoding='utf-8', errors='replace') as worker:\n"
+            "                      env=env, text=True, encoding='utf-8', errors='replace') as worker:\n"
             "    for line in worker.stdout:\n"
             "        print(line.replace(token, '[REDACTED]') if token else line, end='', flush=True)\n"
             "    if worker.wait():\n"
-            "        raise subprocess.CalledProcessError(worker.returncode, command)\n",
-            encoding="utf-8",
+            "        raise subprocess.CalledProcessError(worker.returncode, command) from None\n"
         )
         downloaded = stage / "result.zip"
         try:
@@ -278,17 +274,37 @@ def run_via_colab(
             subprocess.run([executable, "upload", "-s", session, str(bundle), remote_bundle],
                            env=cli_env, check=True, timeout=1200)
             if hf_token:
-                subprocess.run([executable, "upload", "-s", session, str(launcher), remote_launcher],
-                               env=cli_env, check=True, timeout=1200)
+                from harness.colab_secret import seal
+
+                key_setup = stage / "generate_key.py"
+                key_setup.write_text(
+                    setup +
+                    "sys.path.insert(0, str(workspace))\n"
+                    "from harness.colab_secret import generate_key\n"
+                    f"generate_key({private_key!r}, {public_key!r})\n",
+                    encoding="utf-8",
+                )
+                subprocess.run([executable, "exec", "-s", session, "-f", str(key_setup)],
+                               env=cli_env, check=True, timeout=120)
+                local_public = stage / "public.pem"
+                subprocess.run([executable, "download", "-s", session, public_key, str(local_public)],
+                               env=cli_env, check=True, timeout=120)
+                wrapped, nonce, ciphertext = seal(local_public, hf_token)
+                prefix = (
+                    "import os, subprocess, sys\n"
+                    f"os.chdir({remote!r})\n"
+                    f"sys.path.insert(0, {remote!r})\n"
+                    "from harness.colab_secret import unseal\n"
+                )
+                credential = f"token = unseal({private_key!r}, {wrapped!r}, {nonce!r}, {ciphertext!r})\n"
+            else:
+                prefix, credential = setup, "token = None\n"
+            launcher.write_text(prefix + "def run_worker():\n" + indent(credential + launch, "    ")
+                                + "run_worker()\n", encoding="utf-8")
             if job_id and not probe_spec:
                 update_worker_state(project.root, job_id, status="RUNNING", provider_status="RUNNING")
-            if hf_token:
-                subprocess.run([executable, "ssh", "-s", session, "--", "python3", remote_launcher],
-                               input=(hf_token + "\n").encode("ascii"), env=cli_env,
-                               check=True, timeout=timeout_seconds)
-            else:
-                subprocess.run([executable, "exec", "-s", session, "-f", str(launcher), "--timeout", "0"],
-                               env=cli_env, check=True, timeout=timeout_seconds)
+            subprocess.run([executable, "exec", "-s", session, "-f", str(launcher), "--timeout", "0"],
+                           env=cli_env, check=True, timeout=timeout_seconds)
             subprocess.run([executable, "download", "-s", session, remote_result, str(downloaded)],
                            env=cli_env, check=True, timeout=1200)
         finally:

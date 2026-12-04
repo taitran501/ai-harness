@@ -14,6 +14,7 @@ import yaml
 from harness.cloud_policy import dataset_fingerprint
 from harness.colab_runner import _colab_hf_token, _extract_result, _stage_bundle, run_via_colab
 from harness.colab_runtime import _verify_no_token
+from harness.colab_secret import generate_key, seal, unseal
 from harness.project import HarnessProject
 from harness.runner import build_parser, resolve_cli_backend, validate_cloud_probe_boundary
 from harness.task_validate import validate_task
@@ -138,7 +139,7 @@ class TestColabRunner(unittest.TestCase):
         self.assertEqual([call.args[0][1] for call in cli.call_args_list],
                          ["new", "upload", "exec", "download", "stop"])
 
-    def test_hf_token_goes_only_to_ssh_stdin_and_cleanup_runs(self):
+    def test_hf_token_is_encrypted_for_exec_and_cleanup_runs(self):
         project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")
         token = "hf_testSecretValue"
         context = {
@@ -152,13 +153,13 @@ class TestColabRunner(unittest.TestCase):
         def cloud_cli(argv, **kwargs):
             self.assertNotIn(token, str(argv))
             self.assertNotIn("HF_TOKEN", kwargs["env"])
-            if argv[1] == "upload" and str(argv[-2]).endswith("launch.py"):
-                launcher = Path(argv[-2]).read_text(encoding="utf-8")
+            if argv[1] == "download" and argv[-1].endswith("public.pem"):
+                generate_key(self.root / "private.pem", argv[-1])
+            if argv[1] == "exec" and str(argv[argv.index("-f") + 1]).endswith("launch.py"):
+                launcher = Path(argv[argv.index("-f") + 1]).read_text(encoding="utf-8")
                 compile(launcher, "launch.py", "exec")
                 self.assertNotIn(token, launcher)
-                self.assertIn("sys.stdin.readline()", launcher)
-            if argv[1] == "ssh":
-                self.assertEqual(kwargs["input"], (token + "\n").encode("ascii"))
+                self.assertIn("token = unseal(", launcher)
                 raise subprocess.CalledProcessError(1, argv)
             self.assertNotIn("input", kwargs)
 
@@ -174,7 +175,16 @@ class TestColabRunner(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 run_via_colab("exp001.yaml")
         self.assertEqual([call.args[0][1] for call in cli.call_args_list],
-                         ["new", "upload", "upload", "ssh", "stop"])
+                         ["new", "upload", "exec", "download", "exec", "stop"])
+
+    def test_hf_oauth_token_roundtrips_and_consumes_the_private_key(self):
+        private_path = self.root / "private.pem"
+        public_path = self.root / "public.pem"
+        generate_key(private_path, public_path)
+        token = "oauth.fixture." + "x" * 1800
+        encrypted = seal(public_path, token)
+        self.assertEqual(unseal(private_path, *encrypted), token)
+        self.assertFalse(private_path.exists())
 
     def test_hf_token_requires_opt_in_and_is_blocked_in_artifacts(self):
         task = {"runtime": {"colab": {"forward_hf_token": True}}}
