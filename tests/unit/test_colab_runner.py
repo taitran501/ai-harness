@@ -184,6 +184,11 @@ class TestColabRunner(unittest.TestCase):
                 _colab_hf_token(task, dry_run=False)
         with patch.dict(os.environ, {"HF_TOKEN": "hf_testSecretValue"}):
             self.assertIsNone(_colab_hf_token({}, dry_run=False))
+        with patch.dict(os.environ, {"HF_TOKEN": "oauth.fixture-value_1"}):
+            self.assertEqual(_colab_hf_token(task, dry_run=False), "oauth.fixture-value_1")
+        with patch.dict(os.environ, {"HF_TOKEN": "oauth\nfixture"}):
+            with self.assertRaisesRegex(ValueError, "Set a valid HF_TOKEN"):
+                _colab_hf_token(task, dry_run=False)
         artifact = self.root / "run.log"
         artifact.write_bytes(b"x" * (1024 * 1024 - 3) + b"hf_testSecretValue")
         with self.assertRaisesRegex(RuntimeError, "result export aborted"):

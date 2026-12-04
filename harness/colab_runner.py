@@ -33,7 +33,8 @@ def _colab_hf_token(task, *, dry_run):
     if not forward or dry_run:
         return None
     token = os.environ.get("HF_TOKEN", "")
-    if not re.fullmatch(r"hf_[A-Za-z0-9]+", token):
+    # OAuth access tokens are opaque. Only enforce the single-line ASCII transport.
+    if not re.fullmatch(r"[!-~]+", token):
         raise ValueError("Set a valid HF_TOKEN in the dispatcher's environment before starting Colab.")
     return token
 
