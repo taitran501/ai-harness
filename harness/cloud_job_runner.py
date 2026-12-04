@@ -263,7 +263,7 @@ class CloudJobManager:
 
         if worker_state.get("status") == "COMPLETED":
             try:
-                if job.backend in {"modal", "kaggle"}:
+                if job.backend in {"modal", "kaggle", "colab"}:
                     self._verify_remote_artifacts(job)
                 else:
                     self._verify_local_artifacts(job, worker_state)
@@ -297,7 +297,7 @@ class CloudJobManager:
         manifest_path = artifact_dir / "artifact_manifest.json"
         if (
             metrics_path.is_file()
-            and job.backend in {"modal", "kaggle"}
+            and job.backend in {"modal", "kaggle", "colab"}
             and manifest_path.is_file()
         ):
             try:
@@ -519,7 +519,7 @@ class CloudJobManager:
         self,
         backend: str,
         config_path: str,
-        gpu: str = "A10G",
+        gpu: Optional[str] = None,
         auto_audit: bool = True,
         auto_sync: bool = True,
         baseline_csv: Optional[str] = None,
@@ -533,8 +533,9 @@ class CloudJobManager:
         state = read_json_state(state_path, default_factory=dict, validate=validate_competition_state)
         if state.get("gates", {}).get("freeze_locked"):
             raise ValueError("Competition is frozen")
-        if backend not in {"local", "modal", "kaggle"}:
+        if backend not in {"local", "modal", "kaggle", "colab"}:
             raise ValueError(f"Unsupported execution backend: {backend}")
+        gpu = gpu or ("L4" if backend == "colab" else "A10G")
         # Check before provider preflight, uploads, persisted jobs or subprocesses.
         # Use the same probe definition as the local runner.
         import yaml
@@ -551,6 +552,8 @@ class CloudJobManager:
             from harness.run_data import resolve_execution_scope
             scope = resolve_execution_scope(self.project, gate_cfg, probe_args)
             is_probe = not scope["complete_selection"]
+        if backend == "colab" and (detach or (extra_args and "--detach" in extra_args)):
+            raise ValueError("Colab runs require an attached harness worker.")
         if is_probe and backend != "local":
             raise ValueError("Smoke/probe jobs must run locally")
         if not is_probe:
@@ -558,7 +561,7 @@ class CloudJobManager:
                 recovery_probe=bool(gate_cfg.get("research", {}).get("recovery_probe_id")))
         is_custom_plugin = self.project.plugin_id not in (None, "default")
         upload_fingerprint = None
-        if backend in {"modal", "kaggle"}:
+        if backend in {"modal", "kaggle", "colab"}:
             from harness.remote_runtime import resolve_remote_runtime
 
             resolve_remote_runtime(self.project)
@@ -586,7 +589,7 @@ class CloudJobManager:
             )
             task_data = task_doc.get("task", task_doc)
             data_cfg = task_data.get("data_config") or task_data.get("data") or {}
-            requires_upload = backend == "modal" or not data_cfg.get(
+            requires_upload = backend != "kaggle" or not data_cfg.get(
                 "kaggle_dataset_slug"
             )
             if requires_upload and not UploadConsentStore(self.project).is_granted(
@@ -671,14 +674,14 @@ class CloudJobManager:
             or "task",
             config_sha256=config_sha256,
             upload_fingerprint=upload_fingerprint,
-            gpu=gpu if backend in ("modal", "kaggle") else None,
+            gpu=gpu if backend in ("modal", "kaggle", "colab") else None,
         )
         self._jobs[job_id] = job
         self._persist_job(job)
 
         # Construct execution command
         cmd: List[str] = [sys.executable, "-u"]
-        if backend in ("modal", "kaggle"):
+        if backend in ("modal", "kaggle", "colab"):
             cmd.extend(
                 [
                     str(_find_script("harness/cloud_runner.py")),
@@ -694,9 +697,9 @@ class CloudJobManager:
                     job_id,
                 ]
             )
+            if backend in {"modal", "colab"} and gpu:
+                cmd.extend(["--gpu", gpu])
             if backend == "modal":
-                if gpu:
-                    cmd.extend(["--gpu", gpu])
                 if detach or (extra_args and "--detach" in extra_args):
                     cmd.append("--detach")
         elif backend == "local":
@@ -812,7 +815,7 @@ class CloudJobManager:
 
             if retcode == 0:
                 try:
-                    if job.backend in {"modal", "kaggle"}:
+                    if job.backend in {"modal", "kaggle", "colab"}:
                         self._verify_remote_artifacts(job)
                     job.status = "COMPLETED"
                     job.provider_status = "COMPLETED"
@@ -1077,7 +1080,7 @@ class CloudJobManager:
             self._read_terminal_state(job)
             if job.status in {"COMPLETED", "FAILED", "CANCELLED"}:
                 return {"success": False, "error": "Job is not running.", "status": job.status}
-            if job.backend in {"kaggle", "modal"}:
+            if job.backend in {"kaggle", "modal", "colab"}:
                 return {"success": False, "error": "The monitor cannot prove remote cancellation. Stop it at the provider.",
                         "job_id": job_id, "status": job.status}
             proc = self._processes.get(job_id)

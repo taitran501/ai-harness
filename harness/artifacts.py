@@ -359,7 +359,7 @@ def _legacy_task_hashes(task_spec):
     hashes = {digest(core)}
     if "execution" not in core:
         hashes.add(digest({**core, "execution": None}))
-    for backend in (None, "local", "modal", "kaggle"):
+    for backend in (None, "local", "modal", "kaggle", "colab"):
         for locked in (None, False, True):
             variant = copy.deepcopy(core)
             execution = variant.setdefault("execution", {})

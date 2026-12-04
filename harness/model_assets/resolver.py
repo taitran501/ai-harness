@@ -17,7 +17,7 @@ from harness.model_assets.resolution import ModelPlan
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _DATASET_SLUG = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?$")
-_BACKENDS = {"local", "kaggle", "modal"}
+_BACKENDS = {"local", "kaggle", "modal", "colab"}
 
 
 @dataclass(frozen=True)
@@ -370,7 +370,7 @@ def _offline_for(scope: Any, backend: str) -> bool:
         if not isinstance(enabled, bool):
             raise ValueError("task_scope.runtime.enable_internet must be a boolean")
         return not enabled
-    return backend in {"kaggle", "modal"}
+    return backend in {"kaggle", "modal", "colab"}
 
 
 class ModelResolver:

@@ -384,7 +384,7 @@ def generate_skill_content(
         "4. **Execute Smoke Test** (always runs locally — fast single-fold config validation): Run `ai-harness-agent act --action run_smoke_test --config-path configs/<exp>.yaml`.",
         "5. **Execute Task-Declared Validation**: Run `ai-harness-agent act --action run_full_validation --config-path configs/<exp>.yaml`.",
         f"   (Backend defaults to `{exec_backend}` from the task contract's `execution.backend`."
-        + (" **Locked** — do not pass `--backend` and never train locally." if exec_locked else " Pass `--backend <local|kaggle|modal>` only to override.") + ")",
+        + (" **Locked** — do not pass `--backend` and never train locally." if exec_locked else " Pass `--backend <local|kaggle|modal|colab>` only to override.") + ")",
         "6. **Observe & Decide Next Step**: The agent analyzes `ActionObservation` (`metric_delta`, `composite_score`, `diagnostics_bottlenecks`, `consecutive_rejections`). Promote candidates via `promote_candidate` (single experiment) OR `synthesize_candidate` (multi-model composition/specialist router).",
         "7. **Endgame Blending & Post-Processing**: Run `ai-harness-agent act --action optimize_blend --components \"exp001,exp002\"` or `optimize_threshold --exp-id <exp> --metric f1`.",
         "   Threshold search requires a verified full run with one binary target and probability/class-order metadata. Supported metrics: f1, accuracy, kappa. It returns a recommendation for `positive_class` (the last declared class); apply it in new predictions, never edit completed evidence. This auxiliary score does not replace the task's official metric.",
@@ -407,7 +407,7 @@ def generate_skill_content(
         "task:",
         "  # ... name, primary_metric, data ...",
         "  execution:",
-        "    backend: kaggle   # local | kaggle | modal (default execution backend)",
+        "    backend: kaggle   # local | kaggle | modal | colab (default execution backend)",
         "    locked: true      # reject other backends (stops accidental local OOM runs)",
         "```",
         "",

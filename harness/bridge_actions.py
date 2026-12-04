@@ -1451,14 +1451,14 @@ class ActionHandlerMixin:
             for m in (review.get("mechanism_matches") or [])
         ]
 
-        if backend in ("modal", "kaggle"):
+        if backend in ("modal", "kaggle", "colab"):
             from harness.cloud_job_runner import CloudJobManager
 
             manager = CloudJobManager(self.project_root)
             job = manager.start_job(
                 backend=backend,
                 config_path=cfg_path,
-                gpu=str(params.get("gpu", "A10")),
+                gpu=str(params.get("gpu") or ("L4" if backend == "colab" else "A10")),
                 auto_audit=parse_boolean(params.get("auto_audit", True)),
                 auto_sync=True,
                 baseline_csv=params.get("baseline_csv"),

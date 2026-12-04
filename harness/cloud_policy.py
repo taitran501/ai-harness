@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -205,7 +206,7 @@ class UploadConsentStore:
     def status(self) -> Dict[str, Any]:
         fingerprint = dataset_fingerprint(self.project)
         providers = {}
-        for provider in ("kaggle", "modal"):
+        for provider in ("kaggle", "modal", "colab"):
             providers[provider] = {
                 "dataset_fingerprint": fingerprint["fingerprint"],
                 "file_count": fingerprint["file_count"],
@@ -217,8 +218,43 @@ class UploadConsentStore:
 
 def provider_preflight(project: HarnessProject, provider: str) -> Dict[str, Any]:
     """Report official CLI/account readiness and non-binding cost/network constraints."""
-    if provider not in {"kaggle", "modal"}:
+    if provider not in {"kaggle", "modal", "colab"}:
         raise ValueError(f"Unsupported execution provider: {provider}")
+    if provider == "colab":
+        executable = shutil.which("colab")
+        authenticated = False
+        version = None
+        error = None
+        if executable:
+            try:
+                result = subprocess.run([executable, "version"], capture_output=True, text=True, timeout=15)
+                if result.returncode == 0:
+                    version = result.stdout.strip()[:200]
+                    result = subprocess.run(
+                        [executable, "sessions"], capture_output=True, text=True,
+                        stdin=subprocess.DEVNULL, timeout=25,
+                    )
+                    authenticated = result.returncode == 0
+                if result.returncode != 0:
+                    error = (result.stderr or result.stdout).strip()[:500]
+            except (OSError, subprocess.SubprocessError) as exc:
+                error = str(exc)
+        fingerprint = dataset_fingerprint(project)
+        consent = UploadConsentStore(project).is_granted(provider, fingerprint["fingerprint"])
+        document = yaml.safe_load(project.task_config_path.read_text(encoding="utf-8")) or {}
+        task = document.get("task", document)
+        internet = (task.get("runtime") or {}).get("enable_internet")
+        return {
+            "provider": provider, "cli_installed": bool(executable), "cli_executable": executable,
+            "authenticated": authenticated, "cli_version": version, "version_error": error,
+            "dataset": {
+                "fingerprint": fingerprint["fingerprint"], "file_count": fingerprint["file_count"],
+                "upload_consent": consent, "visibility": "private",
+            },
+            "internet": internet,
+            "warnings": ["Check available compute units with colab usage."],
+            "ready": authenticated and consent and internet is not False,
+        }
     from harness.environment_detector import EnvironmentDetector
 
     status = EnvironmentDetector.detect_kaggle() if provider == "kaggle" else EnvironmentDetector.detect_modal()

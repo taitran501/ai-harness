@@ -15,6 +15,11 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-04 | Authenticate Colab workers to Hugging Face | Local worktree | [Colab HF token transport](2026-12-04-colab-hf-token.md) |
+| 2026-11-29 | Prepare preregistered comparisons for Colab | Local worktree | [Colab research dispatch](2026-11-29-colab-research-dispatch.md) |
+| 2026-11-29 | Verify Colab artifacts with workspace-local scorers | Local worktree | [2026-11-29-colab-workspace-scorer](2026-11-29-colab-workspace-scorer.md) |
+| 2026-11-29 | Add Google Colab execution | Working tree | [2026-11-29-colab-backend](2026-11-29-colab-backend.md) |
+| 2026-11-17 | Workspace-local task plugin discovery | Working tree | [2026-11-17-workspace-local-task-plugin-discovery](2026-11-17-workspace-local-task-plugin-discovery.md) |
 | 2026-11-14 | Stacking regression continuity, pipeline stage identity/traversal guards, and task spec fail-closed parsing | #137 | [stacking-pipeline-and-spec-hardening](stacking-pipeline-and-spec-hardening.md) |
 | 2026-11-14 | Truthful inspection metrics, Python 3.10 hashing fallback, and declarative submission contracts | #137 | [truthful-observations-and-compatibility](truthful-observations-and-compatibility.md) |
 | 2026-11-14 | Explicit counter merges, atomic provider observations, journal/cancellation integrity, cleanup, and read-only context | #137 | [deep-module-hardening](deep-module-hardening.md) |

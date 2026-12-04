@@ -39,7 +39,7 @@ KNOWN_TASK_TYPES = {
     "interactive_agent",
 }
 KNOWN_DIRECTIONS = {"maximize", "minimize"}
-KNOWN_BACKENDS = {"local", "kaggle", "modal"}
+KNOWN_BACKENDS = {"local", "kaggle", "modal", "colab"}
 #: Top-level dir names that look like run outputs. Whitelisting one of
 #: these in ``task.hygiene.allowed_top_dirs`` is almost always a mistake.
 SUSPECT_RUN_OUTPUT_DIRS = (
@@ -144,7 +144,8 @@ def validate_task(config_path: Path, root: Path) -> Dict[str, Any]:
         st_type = str(getattr(st, "task_type", "") or "")
         if st_type and st_type not in KNOWN_TASK_TYPES:
             warnings.append(f"subtask {sid}: unknown task_type {st_type!r}")
-        if not str(getattr(st, "column", "") or ""):
+        has_multilabel_columns = bool(getattr(st, "column_prefix", None) and getattr(st, "labels", None))
+        if not getattr(st, "column", None) and not has_multilabel_columns:
             warnings.append(f"subtask {sid}: no target column declared")
         st_dir = str(getattr(st, "direction", "") or "")
         if st_dir and st_dir not in KNOWN_DIRECTIONS:
@@ -280,10 +281,24 @@ def validate_task(config_path: Path, root: Path) -> Dict[str, Any]:
     train_path: Optional[Path] = None
     if train_rel:
         train_path = (root / train_rel) if not Path(train_rel).is_absolute() else Path(train_rel)
-        if not train_path.is_file():
-            errors.append(f"train_path missing: {train_rel}")
-        else:
+        if train_path.is_file():
             info["train_rows"] = _train_row_count(train_path)
+        elif train_path.is_dir():
+            table_suffixes = {".tsv", ".csv", ".parquet", ".pq", ".feather", ".jsonl", ".json"}
+            tables = [item.name for item in train_path.iterdir() if item.is_file()
+                      and item.suffix.lower() in table_suffixes]
+            named_train = [name for name in tables if "train" in name.lower()]
+            train_tables = named_train or [name for name in tables if not any(
+                word in name.lower() for word in ("test", "val", "dev")
+            )]
+            if train_tables:
+                info["train_files"] = len(train_tables)
+            elif any(item.is_file() and item.suffix.lower() == ".zip" for item in train_path.iterdir()):
+                warnings.append(f"train_path contains archives but no directly readable training tables: {train_rel}")
+            else:
+                errors.append(f"train_path has no readable training tables: {train_rel}")
+        else:
+            errors.append(f"train_path missing: {train_rel}")
 
     # ---- template not customized (adoption guard) ----------------------
     # Warn (do not error) when train_path / target_column still carry a

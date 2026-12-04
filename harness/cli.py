@@ -177,8 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     set_backend_cmd.add_argument(
         "backend",
-        choices=["local", "modal", "kaggle"],
-        help="Target execution backend (local, modal, kaggle)",
+        choices=["local", "modal", "kaggle", "colab"],
+        help="Target execution backend (local, modal, kaggle, colab)",
     )
     set_backend_cmd.add_argument(
         "--project-root",
@@ -239,11 +239,11 @@ def build_parser() -> argparse.ArgumentParser:
     cloud_commands = cloud.add_subparsers(dest="cloud_command", required=True)
     cloud_preflight = cloud_commands.add_parser("preflight", help="Inspect provider account, CLI, data consent, and experiment config")
     cloud_preflight.add_argument("--project-root", default=".", help="Attached task workspace root")
-    cloud_preflight.add_argument("--provider", choices=["kaggle", "modal"], required=True)
+    cloud_preflight.add_argument("--provider", choices=["kaggle", "modal", "colab"], required=True)
     cloud_preflight.add_argument("--config", default=None, help="Optional experiment YAML to validate")
     cloud_consent = cloud_commands.add_parser("consent", help="Record private dataset upload consent for this data fingerprint")
     cloud_consent.add_argument("--project-root", default=".", help="Attached task workspace root")
-    cloud_consent.add_argument("--provider", choices=["kaggle", "modal"], required=True)
+    cloud_consent.add_argument("--provider", choices=["kaggle", "modal", "colab"], required=True)
     cloud_consent.add_argument("--confirm-upload", action="store_true", required=True, help="Explicitly authorize this provider to receive the current task dataset")
     cloud_status = cloud_commands.add_parser("status", help="Show account and task-scoped upload-consent status")
     cloud_status.add_argument("--project-root", default=".", help="Attached task workspace root")

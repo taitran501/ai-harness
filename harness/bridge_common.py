@@ -505,7 +505,7 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "run_full_validation": {
         "summary": "Execute full multi-fold cross-validation (local or remote).",
         "required": ["config_path"],
-        "optional": {"backend": "local", "force": False, "auto_audit": True},
+        "optional": {"backend": None, "gpu": None, "force": False, "auto_audit": True},
         "description": "Runs complete CV evaluation, writes immutable artifacts, and seals hashes.",
     },
     "inspect_experiment": {
