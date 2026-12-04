@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
@@ -23,6 +24,18 @@ from harness.plugins import TaskPluginContext, load_task_plugin
 from harness.task_spec import load_active_task_spec
 
 COLAB_GPUS = ("T4", "L4", "G4", "H100", "A100")
+
+
+def _colab_hf_token(task, *, dry_run):
+    forward = ((task.get("runtime") or {}).get("colab") or {}).get("forward_hf_token", False)
+    if not isinstance(forward, bool):
+        raise ValueError("task.runtime.colab.forward_hf_token must be a boolean.")
+    if not forward or dry_run:
+        return None
+    token = os.environ.get("HF_TOKEN", "")
+    if not re.fullmatch(r"hf_[A-Za-z0-9]+", token):
+        raise ValueError("Set a valid HF_TOKEN in the dispatcher's environment before starting Colab.")
+    return token
 
 
 def _stage_bundle(context, stage, identity, relative_artifacts, selection, gpu):
@@ -71,6 +84,16 @@ def _stage_bundle(context, stage, identity, relative_artifacts, selection, gpu):
         source = root / relative
         if source.is_file():
             copy_file(source, relative)
+
+    extra_code = (((context.get("task") or {}).get("runtime") or {}).get("colab") or {}).get("bundle_files", [])
+    if not isinstance(extra_code, list):
+        raise ValueError("task.runtime.colab.bundle_files must be a list of Python paths.")
+    for raw in extra_code:
+        relative = Path(raw)
+        if (relative.is_absolute() or PureWindowsPath(raw).drive or relative.suffix != ".py"
+                or any(part.startswith(".") or part in BLOCKED_PATH_PARTS for part in relative.parts)):
+            raise ValueError(f"Invalid Colab bundle file: {raw}")
+        copy_file(root / relative, relative)
 
     framework = Path(__file__).resolve().parent
     shutil.copytree(framework, workspace / "harness", ignore=shutil.ignore_patterns(
@@ -176,6 +199,9 @@ def run_via_colab(
         raise ValueError("Unsafe Colab experiment ID.")
     if context["model_resource_plan"].required_sources:
         raise ValueError("Colab does not support mounted model assets. Use a supported backend for this model plan.")
+    hf_token = _colab_hf_token(context.get("task") or {}, dry_run=dry_run)
+    if hf_token and not shutil.which("ssh"):
+        raise RuntimeError("Forwarding HF_TOKEN to Colab requires an OpenSSH client.")
     if not dry_run and probe_spec is None:
         from harness.decision_rules import prepare_remote_research
         prepare_remote_research(project, context["config_rel"], effective_config=context["cfg"])
@@ -203,10 +229,20 @@ def run_via_colab(
         executable = shutil.which("colab")
         if not executable:
             raise RuntimeError("The official Colab CLI is no longer on PATH.")
+        cli_env = os.environ.copy()
+        cli_env.pop("HF_TOKEN", None)
         remote = f"/content/{session}"
         # The upload parent already exists. The runtime's workspace is per job.
         remote_bundle = f"{remote}.zip"
         remote_result = f"{remote}-result.zip"
+        remote_launcher = f"{remote}-launch.py"
+        credentials = (
+            "token = sys.stdin.readline().rstrip('\\r\\n')\n"
+            "if not token:\n"
+            "    raise RuntimeError('HF_TOKEN was not received over SSH stdin')\n"
+            "os.environ['HF_TOKEN'] = token\n"
+            if hf_token else "token = None\n"
+        )
         launcher = stage / "launch.py"
         launcher.write_text(
             "import hashlib, os, subprocess, sys, zipfile\nfrom pathlib import Path, PureWindowsPath\n"
@@ -218,11 +254,12 @@ def run_via_colab(
             "with zipfile.ZipFile(archive) as bundle:\n"
             "    bundle.extractall(workspace)\n"
             "os.chdir(workspace)\n"
+            f"{credentials}"
             f"command = [sys.executable, '-u', '-m', 'harness.colab_runtime', {remote_result!r}]\n"
             "with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,\n"
             "                      text=True, encoding='utf-8', errors='replace') as worker:\n"
             "    for line in worker.stdout:\n"
-            "        print(line, end='', flush=True)\n"
+            "        print(line.replace(token, '[REDACTED]') if token else line, end='', flush=True)\n"
             "    if worker.wait():\n"
             "        raise subprocess.CalledProcessError(worker.returncode, command)\n",
             encoding="utf-8",
@@ -235,18 +272,27 @@ def run_via_colab(
                     remote_id=session, exp_id=exp_id, config_sha256=identity["config_sha256"],
                 )
             accelerator = [] if gpu == "CPU" else ["--gpu", gpu]
-            subprocess.run([executable, "new", "-s", session, *accelerator], check=True, timeout=300)
+            subprocess.run([executable, "new", "-s", session, *accelerator],
+                           env=cli_env, check=True, timeout=300)
             subprocess.run([executable, "upload", "-s", session, str(bundle), remote_bundle],
-                           check=True, timeout=1200)
+                           env=cli_env, check=True, timeout=1200)
+            if hf_token:
+                subprocess.run([executable, "upload", "-s", session, str(launcher), remote_launcher],
+                               env=cli_env, check=True, timeout=1200)
             if job_id and not probe_spec:
                 update_worker_state(project.root, job_id, status="RUNNING", provider_status="RUNNING")
-            subprocess.run([executable, "exec", "-s", session, "-f", str(launcher), "--timeout", "0"],
-                           check=True, timeout=timeout_seconds)
+            if hf_token:
+                subprocess.run([executable, "ssh", "-s", session, "--", "python3", remote_launcher],
+                               input=(hf_token + "\n").encode("ascii"), env=cli_env,
+                               check=True, timeout=timeout_seconds)
+            else:
+                subprocess.run([executable, "exec", "-s", session, "-f", str(launcher), "--timeout", "0"],
+                               env=cli_env, check=True, timeout=timeout_seconds)
             subprocess.run([executable, "download", "-s", session, remote_result, str(downloaded)],
-                           check=True, timeout=1200)
+                           env=cli_env, check=True, timeout=1200)
         finally:
             try:
-                subprocess.run([executable, "stop", "-s", session], check=True, timeout=120)
+                subprocess.run([executable, "stop", "-s", session], env=cli_env, check=True, timeout=120)
             except (OSError, subprocess.SubprocessError) as exc:
                 print(f"Colab session cleanup could not be confirmed for {session}: {exc}", file=sys.stderr)
 

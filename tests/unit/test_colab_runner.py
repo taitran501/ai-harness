@@ -1,6 +1,7 @@
 """Regression tests for Colab dispatch, transport and probe isolation."""
 
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -11,7 +12,8 @@ import zipfile
 import yaml
 
 from harness.cloud_policy import dataset_fingerprint
-from harness.colab_runner import _extract_result, _stage_bundle, run_via_colab
+from harness.colab_runner import _colab_hf_token, _extract_result, _stage_bundle, run_via_colab
+from harness.colab_runtime import _verify_no_token
 from harness.project import HarnessProject
 from harness.runner import build_parser, resolve_cli_backend, validate_cloud_probe_boundary
 from harness.task_validate import validate_task
@@ -125,7 +127,7 @@ class TestColabRunner(unittest.TestCase):
             patch("harness.colab_runner._stage_bundle", return_value=Path("staged.zip")),
             patch("harness.colab_runner.shutil.which", return_value="colab"),
             patch("harness.colab_runner._file_sha256", return_value="sha"),
-            patch("harness.colab_runner.subprocess.run"),
+            patch("harness.colab_runner.subprocess.run") as cli,
             patch("harness.colab_runner._extract_result"),
             patch("harness.colab_runner.publish_run_artifacts") as publish,
         ):
@@ -133,6 +135,59 @@ class TestColabRunner(unittest.TestCase):
 
         self.assertEqual(publish.call_args.kwargs["plugin"].plugin_id, "workspace_scorer")
         prepare.assert_called_once_with(project, "configs/exp001.yaml", effective_config=context["cfg"])
+        self.assertEqual([call.args[0][1] for call in cli.call_args_list],
+                         ["new", "upload", "exec", "download", "stop"])
+
+    def test_hf_token_goes_only_to_ssh_stdin_and_cleanup_runs(self):
+        project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")
+        token = "hf_testSecretValue"
+        context = {
+            "project": project, "exp_id": "exp001", "task_id": "dummy", "config_sha256": "sha",
+            "config_rel": "configs/exp001.yaml", "cfg": {},
+            "task": {"runtime": {"colab": {"forward_hf_token": True}}},
+            "fingerprint": {"fingerprint": "data"}, "model_resource_plan": SimpleNamespace(required_sources=[]),
+            "runtime": {"core": {"version": "1"}, "plugin": {"id": "default"}},
+        }
+
+        def cloud_cli(argv, **kwargs):
+            self.assertNotIn(token, str(argv))
+            self.assertNotIn("HF_TOKEN", kwargs["env"])
+            if argv[1] == "upload" and str(argv[-2]).endswith("launch.py"):
+                launcher = Path(argv[-2]).read_text(encoding="utf-8")
+                compile(launcher, "launch.py", "exec")
+                self.assertNotIn(token, launcher)
+                self.assertIn("sys.stdin.readline()", launcher)
+            if argv[1] == "ssh":
+                self.assertEqual(kwargs["input"], (token + "\n").encode("ascii"))
+                raise subprocess.CalledProcessError(1, argv)
+            self.assertNotIn("input", kwargs)
+
+        with (
+            patch.dict(os.environ, {"HF_TOKEN": token}),
+            patch("harness.cloud_runner._prepare_remote_run", return_value=context),
+            patch("harness.decision_rules.prepare_remote_research"),
+            patch("harness.colab_runner._stage_bundle", return_value=Path("staged.zip")),
+            patch("harness.colab_runner.shutil.which", side_effect=lambda command: command),
+            patch("harness.colab_runner._file_sha256", return_value="sha"),
+            patch("harness.colab_runner.subprocess.run", side_effect=cloud_cli) as cli,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                run_via_colab("exp001.yaml")
+        self.assertEqual([call.args[0][1] for call in cli.call_args_list],
+                         ["new", "upload", "upload", "ssh", "stop"])
+
+    def test_hf_token_requires_opt_in_and_is_blocked_in_artifacts(self):
+        task = {"runtime": {"colab": {"forward_hf_token": True}}}
+        with patch.dict(os.environ, {"HF_TOKEN": ""}):
+            self.assertIsNone(_colab_hf_token(task, dry_run=True))
+            with self.assertRaisesRegex(ValueError, "Set a valid HF_TOKEN"):
+                _colab_hf_token(task, dry_run=False)
+        with patch.dict(os.environ, {"HF_TOKEN": "hf_testSecretValue"}):
+            self.assertIsNone(_colab_hf_token({}, dry_run=False))
+        artifact = self.root / "run.log"
+        artifact.write_bytes(b"x" * (1024 * 1024 - 3) + b"hf_testSecretValue")
+        with self.assertRaisesRegex(RuntimeError, "result export aborted"):
+            _verify_no_token(self.root, [artifact.name], "hf_testSecretValue")
 
     def test_failed_transfer_releases_session_and_never_publishes(self):
         project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")
