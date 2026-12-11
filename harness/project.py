@@ -13,7 +13,6 @@ from typing import Any, Dict, Optional
 import yaml
 
 MANIFEST_RELATIVE_PATH = Path(".ai-harness") / "project.yaml"
-LEGACY_MANIFEST_RELATIVE_PATH = Path(".ml-harness") / "project.yaml"
 DEFAULT_TASK_CONFIG = Path("configs") / "task.yaml"
 
 
@@ -67,7 +66,7 @@ def resolve_project_root(root: Optional[Path | str] = None) -> Path:
         return Path(configured).expanduser().resolve()
 
     cwd = Path.cwd().resolve()
-    if (cwd / MANIFEST_RELATIVE_PATH).is_file() or (cwd / LEGACY_MANIFEST_RELATIVE_PATH).is_file():
+    if (cwd / MANIFEST_RELATIVE_PATH).is_file():
         return cwd
     if (cwd / DEFAULT_TASK_CONFIG).is_file() or (cwd / "dataset").exists():
         return cwd
@@ -97,8 +96,6 @@ class HarnessProject:
             m_path = self.manifest_path
             if m_path is None:
                 m_path = project_root / MANIFEST_RELATIVE_PATH
-                if not m_path.is_file() and (project_root / LEGACY_MANIFEST_RELATIVE_PATH).is_file():
-                    m_path = project_root / LEGACY_MANIFEST_RELATIVE_PATH
             m_data = self.manifest if self.manifest is not None else _read_yaml(m_path)
             object.__setattr__(self, "manifest_path", m_path)
             object.__setattr__(self, "manifest", m_data)
@@ -152,8 +149,6 @@ class HarnessProject:
     ) -> "HarnessProject":
         project_root = resolve_project_root(root)
         manifest_path = project_root / MANIFEST_RELATIVE_PATH
-        if not manifest_path.is_file() and (project_root / LEGACY_MANIFEST_RELATIVE_PATH).is_file():
-            manifest_path = project_root / LEGACY_MANIFEST_RELATIVE_PATH
         manifest = _read_yaml(manifest_path)
 
         # An explicit workspace root must not inherit another workspace's task-config

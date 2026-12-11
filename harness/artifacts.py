@@ -592,8 +592,7 @@ def validate_test_prediction(path, *, task_spec, plugin=None, project_root=None)
     from harness.evaluation import read_prediction_frame
 
     if project_root is None:
-        project_root = next((p for p in path.parents if (p / ".ai-harness/project.yaml").is_file()
-                             or (p / ".ml-harness/project.yaml").is_file()), None)
+        project_root = next((p for p in path.parents if (p / ".ai-harness/project.yaml").is_file()), None)
     if project_root is None:
         raise ValueError("Test prediction validation requires the owning project_root")
     test = task_spec.load_dataset_split("test", project_root=project_root)

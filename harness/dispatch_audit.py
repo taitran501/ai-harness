@@ -36,7 +36,6 @@ from typing import Any, Dict, List, Optional
 
 _DISPATCH_LOG_NAME = "dispatch_log.jsonl"
 _MANIFEST_NAME = Path(".ai-harness") / "project.yaml"
-_LEGACY_MANIFEST_NAME = Path(".ml-harness") / "project.yaml"
 
 _KIND_SUBMISSION = "submission"
 _KIND_KERNEL = "kernel"
@@ -105,15 +104,15 @@ def resolve_log_path(project_root: Optional[str | Path] = None) -> Optional[Path
     1. ``project_root`` (explicit param — programmatic/tests) — trusted.
     2. ``HARNESS_PROJECT_ROOT`` environment variable — trusted.
     3. The CWD, but only when it is an *attached* workspace (has a
-       ``.ai-harness/project.yaml`` or legacy ``.ml-harness/project.yaml``
-       manifest). A bare directory — and, critically, the installed
-       framework checkout — is **not** a valid target.
+       ``.ai-harness/project.yaml`` manifest). A bare directory — and,
+       critically, the installed framework checkout — is **not** a valid
+       target.
     """
     root = project_root or os.environ.get("HARNESS_PROJECT_ROOT")
     if root:
         return Path(root).expanduser().resolve() / ".ai-harness" / _DISPATCH_LOG_NAME
     cwd = Path.cwd().resolve()
-    if (cwd / _MANIFEST_NAME).is_file() or (cwd / _LEGACY_MANIFEST_NAME).is_file():
+    if (cwd / _MANIFEST_NAME).is_file():
         return cwd / ".ai-harness" / _DISPATCH_LOG_NAME
     return None
 

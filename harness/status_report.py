@@ -126,13 +126,12 @@ def _section(fn, *args) -> Dict[str, Any]:
 
 def _project_section(project_root: Optional[str]) -> Dict[str, Any]:
     from harness.project import (
-        LEGACY_MANIFEST_RELATIVE_PATH,
         MANIFEST_RELATIVE_PATH,
         HarnessProject,
     )
 
     root = Path(project_root or ".").expanduser().resolve()
-    attached = (root / MANIFEST_RELATIVE_PATH).is_file() or (root / LEGACY_MANIFEST_RELATIVE_PATH).is_file()
+    attached = (root / MANIFEST_RELATIVE_PATH).is_file()
     if not attached:
         return {"attached": False, "error": f"no ai-harness manifest found under {root}", "root": str(root)}
     project = HarnessProject.discover(project_root)
@@ -202,13 +201,12 @@ def _plugins_section(project_root: Optional[str]) -> Dict[str, Any]:
 def _session_section(project_root: Optional[str]) -> Dict[str, Any]:
     """Latest agent-bridge session, if any. Cheap: only reads session JSON files."""
     from harness.project import (
-        LEGACY_MANIFEST_RELATIVE_PATH,
         MANIFEST_RELATIVE_PATH,
         HarnessProject,
     )
 
     root = Path(project_root or ".").expanduser().resolve()
-    if not ((root / MANIFEST_RELATIVE_PATH).is_file() or (root / LEGACY_MANIFEST_RELATIVE_PATH).is_file()):
+    if not (root / MANIFEST_RELATIVE_PATH).is_file():
         return {"active_session": None, "sessions_total": 0, "error": "project not attached"}
     project = HarnessProject.discover(project_root)
     root = Path(project.root if getattr(project, "root", None) else (project_root or "."))
@@ -245,14 +243,13 @@ def _artifact_health_section(project_root: Optional[str]) -> Dict[str, Any]:
     Distinguishes the three states so an agent knows when `ai-harness repair`
     will help (drift) versus when it won't (unverifiable)."""
     from harness.project import (
-        LEGACY_MANIFEST_RELATIVE_PATH,
         MANIFEST_RELATIVE_PATH,
         HarnessProject,
     )
     from harness.repair import scan_artifacts
 
     root = Path(project_root or ".").expanduser().resolve()
-    if not ((root / MANIFEST_RELATIVE_PATH).is_file() or (root / LEGACY_MANIFEST_RELATIVE_PATH).is_file()):
+    if not (root / MANIFEST_RELATIVE_PATH).is_file():
         return {
             "runs_total": 0, "verified": 0, "drifted_repairable": 0, "unverifiable": 0,
             "broken": [], "repair_hint": None, "error": "project not attached",

@@ -1,7 +1,7 @@
 # ML-Harness Prefix Purge & Module Debt Roadmap
 
 - **Date**: 2026-12-11
-- **Status**: Phase 1 implemented; Phase 2 pending decision
+- **Status**: Phases 1–2 implemented (Phase 2 = Option B: fallback removed, migration aids kept)
 - **Branch**: `main` (working tree)
 
 ## 1. Purpose
@@ -89,20 +89,39 @@ Steps (all mechanical, no behavior change):
 
 Change doc: `docs/changes/ml-harness-alias-purge.md`.
 
-## 4. Phase 2 — legacy workspace fallback (pending decision)
+## 4. Phase 2 — legacy workspace fallback (implemented 2026-12-11, Option B)
 
-Options:
+Decision: **Option B — remove runtime fallback, keep migration aids.**
 
-- **A. Full removal** incl. cleaner `--legacy` + hygiene detection.
-  Cleanest tree; users with old dirs lose the guided cleanup path.
-- **B. Remove runtime fallback, keep migration aids (recommended).**
-  Detection stops honoring `.ml-harness`; hygiene still flags leftover dirs and
-  `ai-harness clean --legacy` still archives them. Aids removed in a later
-  release once no workspaces depend on them.
-- **C. Defer.** Phase 1 only.
+Removed (workspace detection no longer honors `.ml-harness/project.yaml`):
 
-Either way: update `docs/plans/clean_feature_plan.md` (its workspace-eligibility
-text references `.ml-harness`) and the repair/status error messages.
+- `harness/project.py`: `LEGACY_MANIFEST_RELATIVE_PATH` constant + fallbacks in
+  `resolve_project_root`, `HarnessProject.__post_init__`, `discover`.
+- `harness/repair.py`: `_find_artifacts_dir` legacy fallback + error message.
+- `harness/status_report.py`: attached-checks in project/session/artifact-health
+  sections.
+- `harness/dispatch_audit.py`: `_LEGACY_MANIFEST_NAME` + CWD check + docstring.
+- `harness/artifacts.py`: parent-scan legacy manifest check.
+- `harness/submission_gate.py`: workspace-required check.
+- `harness/agent_bridge.py`, `harness/bridge_actions.py`: experiment-ID scans
+  no longer walk `.ml-harness/artifacts`.
+- `tests/evidence_fixtures.py`: `make_project` now writes `.ai-harness/project.yaml`.
+
+Kept (migration aids, per Option B):
+
+- `harness/hygiene.py`: still flags leftover `.ml-harness` dirs
+  (`legacy_harness_dir` finding → `ai-harness clean --legacy`).
+- `harness/cleaner.py` + `harness/cli.py --legacy`: still scans/archives/removes
+  legacy dirs. **New safety rule**: a legacy directory carrying its own
+  `project.yaml` is added to the protected list, so the cleaner never deletes a
+  directory that still looks like a workspace (previously this protection came
+  implicitly from the discovery fallback).
+- `harness/skill_injector.py` / `harness/project.py` attach-time legacy skill
+  purge (host hygiene).
+
+`docs/plans/clean_feature_plan.md` needed no update: it describes the cleaner's
+scope, which is unchanged. Old workspaces recover via `ai-harness attach` (or
+renaming `.ml-harness` → `.ai-harness` after review).
 
 ## 5. Module debt roadmap (bounded, one change doc each)
 

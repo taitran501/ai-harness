@@ -1342,8 +1342,8 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
                 except Exception:
                     pass
 
-        # Scan artifact directories (.ai-harness and legacy .ml-harness)
-        for hidden in [".ai-harness", ".ml-harness"]:
+        # Scan artifact directories
+        for hidden in [".ai-harness"]:
             art_root = self.project_root / hidden / "artifacts"
             if art_root.exists():
                 for cand_dir in art_root.iterdir():

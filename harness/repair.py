@@ -96,14 +96,12 @@ _IDENTITY_FIELDS = (
 def _find_artifacts_dir(project_root: str | Path) -> Optional[Path]:
     """Locate the workspace artifacts directory without importing HarnessProject
     (which can be heavy). Returns None if no attach manifest is present."""
-    from harness.project import LEGACY_MANIFEST_RELATIVE_PATH, MANIFEST_RELATIVE_PATH
+    from harness.project import MANIFEST_RELATIVE_PATH
 
     root = Path(project_root).expanduser().resolve()
-    if not ((root / MANIFEST_RELATIVE_PATH).is_file() or (root / LEGACY_MANIFEST_RELATIVE_PATH).is_file()):
+    if not (root / MANIFEST_RELATIVE_PATH).is_file():
         return None
     manifest_path = root / MANIFEST_RELATIVE_PATH
-    if not manifest_path.is_file():
-        manifest_path = root / LEGACY_MANIFEST_RELATIVE_PATH
     import yaml
 
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
@@ -745,8 +743,8 @@ def run_repair(
     artifacts_dir = _find_artifacts_dir(project_root)
     if artifacts_dir is None:
         msg = (
-            "No attached ai-harness project found at this root (no .ml-harness/ or "
-            ".ai-harness/ manifest with an artifacts directory). Run `ai-harness attach` first."
+            "No attached ai-harness project found at this root (no .ai-harness/ manifest "
+            "with an artifacts directory). Run `ai-harness attach` first."
         )
         if as_json:
             print(json.dumps({"error": msg, "attached": False}))

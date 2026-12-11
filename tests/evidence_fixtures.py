@@ -140,7 +140,7 @@ def make_project(tmp):
     doc = text_task_document()
     (root / "configs/task.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     spec = UniversalTaskSpec.from_dict(doc)
-    manifest = root / ".ml-harness"
+    manifest = root / ".ai-harness"
     manifest.mkdir(parents=True, exist_ok=True)
     (manifest / "project.yaml").write_text(
         yaml.safe_dump({"task_config": "configs/task.yaml", "artifacts_dir": "artifacts"}),

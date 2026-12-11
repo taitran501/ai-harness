@@ -101,6 +101,11 @@ def _read_workspace_protection(root: Path) -> tuple[list[Path], object]:
     protected.append(project.task_config_path.resolve())
     if project.manifest_path.is_file():
         protected.append(project.manifest_path.resolve())
+    # Migration aid: a legacy directory that still carries a manifest is
+    # treated as active workspace content and protected from cleanup.
+    legacy_manifest = root / ".ml-harness" / "project.yaml"
+    if legacy_manifest.is_file():
+        protected.append(legacy_manifest.resolve())
     if project.task_config_path.is_file():
         document = yaml.safe_load(project.task_config_path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):

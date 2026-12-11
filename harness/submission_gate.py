@@ -80,7 +80,7 @@ class SubmissionGate:
         explicit = project_root or os.environ.get("HARNESS_PROJECT_ROOT")
         root = Path(explicit or Path.cwd()).resolve()
         # Never fall back to the installed framework when the caller has no workspace.
-        if not (root / ".ai-harness/project.yaml").is_file() and not (root / ".ml-harness/project.yaml").is_file():
+        if not (root / ".ai-harness/project.yaml").is_file():
             raise SubmissionGateError("WORKSPACE_REQUIRED", "Attach a task workspace and pass --project-root.")
         self.project = HarnessProject.discover(root)
         self.spec = load_active_task_spec(self.project.task_config_path)

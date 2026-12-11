@@ -979,7 +979,7 @@ class ActionHandlerMixin:
             # A requested ID must never overwrite immutable artifacts. Instead of
             # failing, auto-assign the next free ID and report it in the result.
             collision_dir = None
-            for hidden in [".ai-harness", ".ml-harness"]:
+            for hidden in [".ai-harness"]:
                 art_root = self.project_root / hidden / "artifacts"
                 if not art_root.exists():
                     continue
