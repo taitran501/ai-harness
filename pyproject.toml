@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-harness"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Installable experiment and agent harness for competition task plugins"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -38,6 +38,9 @@ ai-harness-bootstrap = "tools.bootstrap_task:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["harness*", "tools*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "harness.__version__" }
 
 [tool.setuptools.package-data]
 tools = ["web/index.html", "web/assets/*"]
