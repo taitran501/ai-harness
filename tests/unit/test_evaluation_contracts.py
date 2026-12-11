@@ -321,12 +321,7 @@ class TestInteractivePredictionContract(unittest.TestCase):
 class TestEvaluationUsabilityAudit(unittest.TestCase):
     """Consolidated usability audit tests for evaluation, runner flags, and remote error extraction."""
 
-    def test_import_aliases(self):
-        from ai_harness.task_spec import UniversalTaskSpec as SpecAlias
-        from ml_harness.runner import build_parser
-
-        import ai_harness
-        import ml_harness
+    def test_public_api_imports(self):
         from harness import KaggleKernelManager as KKM
         from harness import kaggle_manager
         from harness.agent import AgentBridge
@@ -335,10 +330,6 @@ class TestEvaluationUsabilityAudit(unittest.TestCase):
             SubmissionValidator,
         )
 
-        self.assertIsNotNone(ai_harness)
-        self.assertIsNotNone(ml_harness)
-        self.assertIs(SpecAlias, UniversalTaskSpec)
-        self.assertTrue(callable(build_parser))
         self.assertIs(SubmissionValidator, SubmissionPreflightValidator)
         self.assertIs(kaggle_manager, KKM)
         self.assertIsNotNone(AgentBridge)

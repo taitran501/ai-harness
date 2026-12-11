@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-11 | ML-harness alias package purge (Phase 1): drop ai_harness/ml_harness shims, ml-harness* entry points, packaging includes | Working tree | [ml-harness-alias-purge](ml-harness-alias-purge.md) |
 | 2026-12-04 | Authenticate Colab workers to Hugging Face | Local worktree | [Colab HF token transport](2026-12-04-colab-hf-token.md) |
 | 2026-11-29 | Prepare preregistered comparisons for Colab | Local worktree | [Colab research dispatch](2026-11-29-colab-research-dispatch.md) |
 | 2026-11-29 | Verify Colab artifacts with workspace-local scorers | Local worktree | [2026-11-29-colab-workspace-scorer](2026-11-29-colab-workspace-scorer.md) |
