@@ -1,10 +1,10 @@
 # Remove root train.py wrapper
 
 - **Date**: 2026-12-12
-- **PR**: chore/remove-root-train-script
+- **PR**: [#140](https://github.com/taitran501/ai-harness/pull/140)
 - **Branch**: `chore/remove-root-train-script`
 - **Status**: open
-- **Commits**: — (pending)
+- **Commits**: `4dc4ae6`
 
 ## Why
 
