@@ -1,10 +1,10 @@
 # Versioning hygiene: single-source package version
 
 - **Date**: 2026-12-12
-- **PR**: chore/versioning-hygiene
+- **PR**: [#139](https://github.com/taitran501/ai-harness/pull/139)
 - **Branch**: `chore/versioning-hygiene`
 - **Status**: open
-- **Commits**: — (pending)
+- **Commits**: `8f2dd39`
 
 ## Why
 
@@ -39,8 +39,8 @@ release cut — tagging is a release action, not a code change.
 - setuptools metadata build resolves `ai_harness-0.2.0.dist-info` with
   `Version: 0.2.0` (dynamic attr directive works).
 - `ruff check harness/ tools/ tests/` — all checks passed.
-- `python tools/run_tests.py --smoke` — PENDING (suite lock held by the
-  integration run; will be confirmed before push).
+- `python tools/run_tests.py` (full suite) — 1333 tests OK, 2 skipped
+  (validates the rebased main + this change).
 
 ## Impact & follow-ups
 

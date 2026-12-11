@@ -15,7 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
-| 2026-12-12 | Versioning hygiene: single-source `__version__` in harness, dynamic version in pyproject | chore/versioning-hygiene | [versioning-hygiene](versioning-hygiene.md) |
+| 2026-12-12 | Versioning hygiene: single-source `__version__` in harness, dynamic version in pyproject | [#139](https://github.com/taitran501/ai-harness/pull/139) | [versioning-hygiene](versioning-hygiene.md) |
 | 2026-12-11 | Legacy .ml-harness workspace fallback removal (Phase 2, Option B): detection honors .ai-harness only; cleaner/hygiene migration aids kept | Working tree | [ml-harness-legacy-fallback-removal](ml-harness-legacy-fallback-removal.md) |
 | 2026-12-11 | ML-harness alias package purge (Phase 1): drop ai_harness/ml_harness shims, ml-harness* entry points, packaging includes | Working tree | [ml-harness-alias-purge](ml-harness-alias-purge.md) |
 | 2026-12-04 | Authenticate Colab workers to Hugging Face | Local worktree | [Colab HF token transport](2026-12-04-colab-hf-token.md) |
