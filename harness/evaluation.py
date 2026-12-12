@@ -154,10 +154,11 @@ MAXIMIZE_METRICS = {
 #: available for each. This table is the single source of truth and is kept
 #: in sync with the ``available`` dicts computed in ``evaluate()``: it lists
 #: exactly the metric names the generic path can score for each stock task
-#: type. Task types not listed here (segmentation, ASR, detection, NER,
+#: type. Task types not listed here (segmentation, detection, NER,
 #: interactive/agent tasks, ...) are not generically scorable; a custom
-#: ``paths.metrics_evaluator`` is required for them.
-#: All of these task types share the regression scoring branch in
+#: ``paths.metrics_evaluator`` is required for them. Speech recognition and
+#: text generation are generically scorable via ``_GENERATION_METRICS``.
+#: The regression-family task types share the regression scoring branch in
 #: ``evaluate()`` and therefore score the same metric set.
 _REGRESSION_METRICS = {
     "rmse",
@@ -191,6 +192,17 @@ _CLASSIFICATION_METRICS = {
     "brier_score",
     "qwk",
 }
+#: Generation / transcription metrics the generic path can score. Both
+#: ``speech_recognition`` (ASR) and ``text_generation`` (seq2seq,
+#: summarization, translation) route through the same ``evaluate()`` branch
+#: and score this set. WER and CER are minimized; BLEU and exact match are
+#: maximized.
+_GENERATION_METRICS = {
+    "wer",
+    "cer",
+    "bleu",
+    "exact_match",
+}
 GENERIC_ALLOWED_METRICS = {
     "regression": _REGRESSION_METRICS,
     "ranking": _REGRESSION_METRICS,
@@ -201,6 +213,8 @@ GENERIC_ALLOWED_METRICS = {
     "binary_classification": _CLASSIFICATION_METRICS,
     "multiclass_classification": _CLASSIFICATION_METRICS,
     "multilabel_classification": _CLASSIFICATION_METRICS - {"qwk", "brier_score"} | {"ndcg"},
+    "speech_recognition": _GENERATION_METRICS,
+    "text_generation": _GENERATION_METRICS,
 }
 
 

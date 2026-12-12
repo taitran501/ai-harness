@@ -53,6 +53,7 @@ Assistant / Engineer (Layer 1)  ──>  Agent Bridge (Layer 2)  ──>  Harnes
 13. **Active Competition Continuation**: When asked to continue submissions, refresh the official competition state, preserve the user's current target, and keep researching through the final submission cutoff/endgame. A supported local-CV candidate permits promotion; it does not end exploration or justify freezing the portfolio. Use the daily quota for distinct, evidence-backed candidates when directed, not a grid of near-duplicate variants. Never bypass harness dispatch or present a public-LB score as proof of local causality.
 
 14. **Workspace Confinement & Anti-Dredging**: Absolutely do not traverse or inspect `<appDataDir>\brain\<other-conversation-id>` or old chat transcripts. Consume context strictly through `ai-harness-agent context` and files inside the active workspace root. This is a prompt rule; the IDE/OS tool sandbox must also restrict filesystem access to the active workspace.
+15. **Understand Intent Before Implementing**: When asked to support, cover, or add a capability, clarify the actual goal and audit existing state first. The request may mean unlocking existing code via schema/scope extension, building a full implementation with new dependencies, or providing an example. Prefer the minimal change that achieves compatibility. The harness is non-prescriptive; task-specific models and heavy dependencies belong in task plugins or user environments, not the core. When scope is ambiguous, state your interpretation or ask before building.
 
 ---
 

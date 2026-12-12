@@ -39,6 +39,10 @@ CANONICAL_GENERIC_SCORER_HASHES = frozenset({
     "13c0aef13603c34442eb9eb4e9a0aade3627ff67443e1fe5cb3def93a770b81b",
     "4768719e5ffed96a64d10322c01f5ac735fe32b447e4e674e310fca878f0fe44",
     "bcc7ab193043b0e4d581081fc1f52ae5e0097148e48a83c3493cec230ad52e35",
+    # ASR / text-generation scope opening: additive GENERIC_ALLOWED_METRICS +
+    # KNOWN_TASK_TYPES change; existing metric scoring is unchanged, so completed
+    # runs stay valid. See docs/changes/asr-generation-task-scope.md.
+    "73cd5ef7c201d56805807ca1964047216938284df38292c7ef018c55b5672ed6",
 })
 
 
