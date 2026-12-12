@@ -107,6 +107,6 @@ The harness runtime, baseline suites, and default diagnostics are benchmarked an
 ### Experimental Modalities (Roadmap WIP)
 Support for other modalities is currently in progress:
 - **Tabular Modeling**: Implemented categorical handling and locally tested LightGBM/XGBoost classification/regression paths; optional CatBoost support. Competitive performance across tasks remains unverified.
-- **Computer Vision**: Backbone integration via `timm` (ConvNeXt, Swin, ViT) and spatial augmentations.
+- **Computer Vision**: Built-in timm classification backbone (`TimmVisionModel`, `pip install '.[vision]'`) covering ConvNeXt/Swin/ViT backbones with spatial augmentation; segmentation/detection outputs and competition-level verification remain roadmap.
 - **Audio Processing**: Acoustic features and speech models (Whisper, Wav2Vec2, AST).
 - **Multimodal Fusion**: Cross-attention architectures combining text, tabular, and visual features.

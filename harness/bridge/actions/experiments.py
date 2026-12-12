@@ -339,6 +339,17 @@ class ExperimentsActionsMixin:
                 }
             if "model_params" in params and isinstance(params["model_params"], dict):
                 model_payload["params"].update(params["model_params"])
+        elif modality == "vision":
+            model_payload = {
+                "name": "vision",
+                "params": {
+                    "backbone": "convnext_tiny",
+                    "epochs": 5,
+                    "batch_size": 32,
+                },
+            }
+            if "model_params" in params and isinstance(params["model_params"], dict):
+                model_payload["params"].update(params["model_params"])
         else:
             model_payload = {
                 "name": "baseline",
