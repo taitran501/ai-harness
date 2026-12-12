@@ -4,7 +4,7 @@
 - **PR**: [#142](https://github.com/taitran501/ai-harness/pull/142)
 - **Branch**: `feat/vision-backbone-timm`
 - **Status**: open
-- **Commits**: `a34d662`
+- **Commits**: `a34d662` (feature), `c2f6026` (pre-merge audit fix)
 
 ## Why
 
