@@ -1,10 +1,10 @@
 # Built-in timm vision classification backbone
 
 - **Date**: 2026-12-12
-- **PR**: pending
+- **PR**: [#142](https://github.com/taitran501/ai-harness/pull/142)
 - **Branch**: `feat/vision-backbone-timm`
 - **Status**: open
-- **Commits**: pending
+- **Commits**: `a34d662`
 
 ## Why
 
