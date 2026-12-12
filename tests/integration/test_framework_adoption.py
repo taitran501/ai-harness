@@ -1508,11 +1508,16 @@ def _make_toolchain_workspace(tmp: Path) -> Path:
     src = Path(_harness_pkg.__file__).resolve().parents[1]
     ws = tmp / "competition"
     (ws / "configs").mkdir(parents=True)
-    shutil.copytree(
-        src,
-        ws / "ai-harness",
-        ignore=shutil.ignore_patterns(".git", "__pycache__", ".ai-harness", "dataset", "dashboard"),
-    )
+    # The child process only imports `harness.*` and `tools.*` from this copy
+    # (PYTHONPATH points here). Copying the whole repo dragged in scratch/,
+    # build/, docs/, tests/ (~5.8s/call on Windows); copy just the two packages
+    # the subprocess actually needs.
+    for pkg in ("harness", "tools"):
+        shutil.copytree(
+            src / pkg,
+            ws / "ai-harness" / pkg,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
     (ws / "configs" / "task.yaml").write_text(
         "task:" + chr(10) + "  name: AuditTask" + chr(10)
         + "  primary_metric: accuracy" + chr(10)
