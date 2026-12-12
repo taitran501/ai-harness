@@ -13,6 +13,12 @@ from harness.bridge import params as bridge_params
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# Pre-split baseline for the byte-identity checks: the commit immediately
+# before the bridge split. Pinned because HEAD already contains the split;
+# advance this constant if the bridge is refactored again. Shallow clones
+# without this ref skip the preservation checks instead of silently
+# comparing against the wrong baseline.
+PRE_SPLIT_BASELINE = "b530113"
 HANDLER_DOMAINS = {
     "model_assets": ["_handle_model_assets_group"],
     "research": ["_handle_research_memory_group", "_handle_suggest_next_interventions"],
@@ -65,16 +71,30 @@ def source_segment(lines, node):
 class BridgeModuleBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.original = {
-            name: subprocess.check_output(
-                ["git", "show", f"HEAD:harness/{name}.py"], cwd=REPO_ROOT
-            ).decode("utf-8")
+            name: self._git_show(f"{PRE_SPLIT_BASELINE}:harness/{name}.py")
             for name in ("bridge_actions", "agent_bridge")
         }
 
+    def _git_show(self, ref):
+        try:
+            return subprocess.check_output(
+                ["git", "show", ref], cwd=REPO_ROOT, stderr=subprocess.DEVNULL
+            ).decode("utf-8")
+        except subprocess.CalledProcessError:
+            return None
+
+    def _baseline(self, name):
+        if self.original[name] is None:
+            self.skipTest(
+                f"pre-split baseline {PRE_SPLIT_BASELINE} unavailable (shallow clone?)"
+            )
+        return self.original[name]
+
     def test_handler_bodies_are_preserved_and_covered(self):
-        old = definitions(self.original["bridge_actions"])["ActionHandlerMixin"]
+        baseline = self._baseline("bridge_actions")
+        old = definitions(baseline)["ActionHandlerMixin"]
         old_methods = {n.name: n for n in old.body if isinstance(n, ast.FunctionDef)}
-        old_lines = self.original["bridge_actions"].splitlines(keepends=True)
+        old_lines = baseline.splitlines(keepends=True)
         expected = {name for names in HANDLER_DOMAINS.values() for name in names}
         self.assertEqual(expected, set(old_methods))
         actual = set()
@@ -95,7 +115,8 @@ class BridgeModuleBoundaryTests(unittest.TestCase):
         self.assertEqual(expected, actual)
 
     def test_hud_helpers_are_preserved(self):
-        old = definitions(self.original["agent_bridge"])
+        baseline = self._baseline("agent_bridge")
+        old = definitions(baseline)
         new = definitions((REPO_ROOT / "harness" / "bridge_hud.py").read_text(encoding="utf-8"))
         names = [
             "_render_compact_context", "_truncate_text", "_research_continuity_hud_lines",
@@ -104,18 +125,19 @@ class BridgeModuleBoundaryTests(unittest.TestCase):
         for name in names:
             with self.subTest(helper=name):
                 self.assertEqual(
-                    source_segment(self.original["agent_bridge"].splitlines(keepends=True), old[name]),
+                    source_segment(baseline.splitlines(keepends=True), old[name]),
                     source_segment((REPO_ROOT / "harness" / "bridge_hud.py").read_text(encoding="utf-8").splitlines(keepends=True), new[name]),
                 )
                 self.assertIs(getattr(bridge_hud, name), getattr(agent_bridge, name))
 
     def test_parameter_normalization_is_preserved(self):
-        old = definitions(self.original["bridge_actions"])
+        baseline = self._baseline("bridge_actions")
+        old = definitions(baseline)
         new = definitions((REPO_ROOT / "harness" / "bridge" / "params.py").read_text(encoding="utf-8"))
         for name in ("parse_boolean", "normalize_action_params"):
             with self.subTest(helper=name):
                 self.assertEqual(
-                    source_segment(self.original["bridge_actions"].splitlines(keepends=True), old[name]),
+                    source_segment(baseline.splitlines(keepends=True), old[name]),
                     source_segment((REPO_ROOT / "harness" / "bridge" / "params.py").read_text(encoding="utf-8").splitlines(keepends=True), new[name]),
                 )
                 self.assertIs(getattr(bridge_params, name), getattr(bridge_actions, name))

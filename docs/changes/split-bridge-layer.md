@@ -17,7 +17,7 @@ The bridge had grown into two large implementation modules: `bridge_actions.py` 
 - Moved parameter normalization into `harness/bridge/params.py`, keeping one implementation shared by guards and handlers.
 - Retained `harness/bridge_actions.py` as a compatibility facade that aggregates the domain mixins and re-exports the normalization helpers.
 - Kept `harness/agent_bridge.py` as the public bridge entry point and re-exported the moved helpers for existing imports.
-- Added `tests/unit/test_bridge_module_boundaries.py` to check complete handler coverage, unchanged implementations, public imports, fresh imports, dispatch signatures, and exception handling.
+- Added `tests/unit/test_bridge_module_boundaries.py` to check complete handler coverage, unchanged implementations, public imports, fresh imports, dispatch signatures, and exception handling. The preservation checks resolve their baseline from the pinned pre-split commit (`b530113`) rather than `HEAD`, because `HEAD` already contains the split; shallow clones without that ref skip the preservation checks instead of comparing against the wrong baseline.
 
 ## Approach
 
@@ -34,6 +34,7 @@ The domain modules do not import one another for business logic. Shared input no
 - `git diff --check` passed.
 - AST comparison against the pre-change files confirmed 32 unchanged handler bodies, 37 unchanged `AgentBridge` methods, six unchanged HUD helpers, and two unchanged parameter helpers.
 - Full suite: 1339 tests passed, 2 skipped (`python tools/run_tests.py`, 1010.3 seconds).
+- Re-verified after rebasing onto main and the boundary-test baseline fix: full suite 1339 passed, 2 skipped (625.2 seconds).
 
 ## Impact & follow-ups
 
