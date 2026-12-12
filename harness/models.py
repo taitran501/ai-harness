@@ -1177,10 +1177,11 @@ class TimmVisionModel:
 
         for key, st in self.task_spec.subtasks.items():
             task_type = str(getattr(st, "task_type", "")).lower()
-            if task_type in ("regression", "ranking"):
+            if task_type in ("regression", "ranking", "multilabel_classification", "multilabel"):
                 raise ValueError(
-                    "Built-in vision model supports classification subtasks only; "
-                    f"subtask '{key}' is '{task_type}'. Use a task model plugin for regression."
+                    "Built-in vision model supports single-label classification subtasks only; "
+                    f"subtask '{key}' is '{task_type}'. Use a task model plugin for "
+                    "regression or multilabel targets."
                 )
             col = getattr(st, "column", None) or key
             if col not in df:

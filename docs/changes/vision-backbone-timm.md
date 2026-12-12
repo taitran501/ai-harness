@@ -31,9 +31,9 @@ modality gap.
   model payload (`name: vision`, `backbone: convnext_tiny`, epochs/batch defaults)
   when the task modality is `vision`, instead of falling back to `baseline`.
 - `tests/unit/test_vision_model.py`: new unit tests (registry dispatch, unsupported
-  name, non-image variant, regression subtask, missing image file, and an
+  name, non-image variant, regression/multilabel subtask, missing image file, an
   end-to-end fit/predict on synthetic images with a small `pretrained=False`
-  backbone on CPU).
+  backbone on CPU, and a real-`UniversalTaskSpec` integration test).
 - `tests/unit/test_bridge_module_boundaries.py`: converted the split-preservation
   test from byte-identity-against-a-historical-baseline to a structural-integrity
   test (coverage, dispatch identity, HUD/param re-export, public imports, fresh
@@ -52,8 +52,9 @@ runner recording, validation, and normalization are unchanged.
 
 Scope is deliberately **image classification**: segmentation/detection need
 mask/box outputs that do not fit the per-row contract and are left to task plugins
-or a future change. Regression subtasks raise a clear error directing users to a
-plugin. Device auto-detects CUDA with a `device` override; tests pin `cpu`.
+or a future change. Regression and multilabel subtasks raise a clear error
+directing users to a plugin (matching the GBDT models' multilabel guard). Device
+auto-detects CUDA with a `device` override; tests pin `cpu`.
 
 The boundary-test change was necessary, not incidental: the previous test pinned
 every handler body byte-for-byte to the pre-split baseline `b530113`. That was a
@@ -64,8 +65,9 @@ re-exports, imports, exception boundary — is preserved.
 
 ## Evidence
 
-- `tests/unit/test_vision_model.py`: 6 passed (end-to-end fit/predict on synthetic
-  images, `resnet18`, `pretrained=False`, CPU, 1 epoch).
+- `tests/unit/test_vision_model.py`: 8 passed (end-to-end fit/predict on synthetic
+  images, `resnet18`, `pretrained=False`, CPU, 1 epoch; plus a real-`UniversalTaskSpec`
+  integration test and a multilabel-guard test).
 - `tests/unit/test_models.py` + `tests/unit/test_vision_model.py`: 22 passed.
 - `tests/integration/test_agent_bridge.py` + boundary + vision tests: 80 passed.
 - Smoke tier: 84 passed.
@@ -73,6 +75,26 @@ re-exports, imports, exception boundary — is preserved.
 - `ruff check` clean on all changed files; `git diff --check` clean.
 - `create_model(spec, "vision", ...)` returns a `TimmVisionModel`; vision names
   appear in `available_model_names()`.
+
+## Pre-merge self-review
+
+Audited before merge (2026-12-12):
+
+- **Fixed**: multilabel vision subtasks previously fell through to CrossEntropyLoss;
+  they now raise like the GBDT models (regression / ranking / multilabel are
+  rejected, directing users to a task plugin).
+- **Verified**: the production path works against a real `UniversalTaskSpec`
+  (`from_dict` image variant -> `resolve_media_paths` -> `fit`/`predict`), not just
+  the mock-spec unit tests; this is now covered by an integration test.
+- **Confirmed OK**: the grounding block is modality-independent (vision keeps the
+  `verified_via: not_verified` default and the GroundingGate circuit breaker);
+  `num_parameters()` returns a logical total the `ExperimentValidator` accepts;
+  model governance treats the built-in vision model like the other built-ins
+  (status `unverified`, allowed unless the task requires declared assets).
+- **Known limitation**: `pretrained=True` (the default) downloads backbone weights
+  at fit time — a network operation that bypasses the content-addressed model
+  store. Tests use `pretrained=False`. Wiring vision backbones into model-asset
+  provenance/pinning is tracked as a follow-up.
 
 ## Impact & follow-ups
 
