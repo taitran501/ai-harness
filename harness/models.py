@@ -1,4 +1,4 @@
-"""Explicit, leakage-safe sklearn baseline implementations."""
+"""Explicit, leakage-safe baseline implementations (tabular/text + timm vision)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from __future__ import annotations
 # seconds go - it loads the compiled runtime).
 import importlib.util
 import inspect
+import os
 import warnings
+from pathlib import Path
 from typing import List
 
 import numpy as np
@@ -69,6 +71,8 @@ def _library_present(name: str) -> bool:
 HAS_LIGHTGBM = _library_present("lightgbm")
 HAS_XGBOOST = _library_present("xgboost")
 HAS_CATBOOST = _library_present("catboost")
+HAS_TORCH = _library_present("torch")
+HAS_TIMM = _library_present("timm")
 
 # Import surface preserved (previously the real classes when installed).
 # Callers should use the model classes (LightGBMModel, ...) which import
@@ -1015,6 +1019,246 @@ class DummyBaselineModel:
 
 
 
+class _VisionClassificationDataset:
+    """Lazy image-path dataset for vision classification (PIL + torchvision)."""
+
+    def __init__(self, paths, targets, label_to_idx, transform):
+        self.paths = paths
+        self.targets = targets
+        self.label_to_idx = label_to_idx
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, i):
+        from PIL import Image
+
+        img = Image.open(self.paths[i]).convert("RGB")
+        tensor = self.transform(img)
+        if not self.label_to_idx:
+            return tensor, 0
+        key = str(self.targets[i])
+        if key not in self.label_to_idx:
+            raise KeyError(
+                f"Target value {self.targets[i]!r} is not among the known classes "
+                f"{sorted(self.label_to_idx)}"
+            )
+        return tensor, self.label_to_idx[key]
+
+
+class TimmVisionModel:
+    """Built-in image-classification backbone via timm (PyTorch).
+
+    Fits one timm classification model per subtask on image-path columns
+    resolved through the task spec's media handling (``resolve_media_paths``).
+    The built-in contract is per-row classification; segmentation and detection
+    outputs require a task model plugin. Torch and timm are imported lazily so
+    ``import harness.models`` stays fast on the status hot path.
+    """
+
+    NAMES = {"vision", "timm", "cnn", "image_classifier"}
+
+    # ImageNet normalization expected by timm pretrained backbones.
+    _IMAGENET_MEAN = (0.485, 0.456, 0.406)
+    _IMAGENET_STD = (0.229, 0.224, 0.225)
+
+    def __init__(self, task_spec, model_name="vision", **kwargs):
+        if not HAS_TORCH:
+            raise ImportError(
+                "PyTorch is not installed. Run `pip install '.[vision]'` to use "
+                "the vision model family."
+            )
+        if not HAS_TIMM:
+            raise ImportError(
+                "timm is not installed. Run `pip install '.[vision]'` to use "
+                "the vision model family."
+            )
+        clean_name = str(model_name).lower()
+        if clean_name not in self.NAMES:
+            raise ValueError(f"Unsupported vision model name: {model_name}")
+        self.task_spec = task_spec
+        self.model_name = clean_name
+        self.kwargs = kwargs
+        self.backbone = str(kwargs.get("backbone", "convnext_tiny"))
+        self.img_size = int(kwargs.get("img_size", 224))
+        self.epochs = int(kwargs.get("epochs", 5))
+        self.batch_size = int(kwargs.get("batch_size", 32))
+        self.lr = float(kwargs.get("lr", 1e-3))
+        self.weight_decay = float(kwargs.get("weight_decay", 1e-5))
+        self.pretrained = bool(kwargs.get("pretrained", True))
+        self.augmentation = bool(kwargs.get("augmentation", True))
+        self.device = kwargs.get("device", None)
+        self.fitted_models = {}
+        self.estimator_metadata = {}
+        self.seed = task_spec.resolve_seed() if hasattr(task_spec, "resolve_seed") else 42
+
+    def _resolve_device(self):
+        import torch
+
+        if self.device is not None:
+            return torch.device(self.device)
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    @staticmethod
+    def _project_root():
+        root = os.environ.get("HARNESS_PROJECT_ROOT")
+        return Path(root) if root else Path.cwd()
+
+    def _build_transforms(self):
+        import torchvision.transforms as T
+
+        normalize = T.Normalize(mean=self._IMAGENET_MEAN, std=self._IMAGENET_STD)
+        if self.augmentation:
+            train = T.Compose(
+                [
+                    T.RandomResizedCrop(self.img_size, scale=(0.7, 1.0)),
+                    T.HorizontalFlip(p=0.5),
+                    T.ToTensor(),
+                    normalize,
+                ]
+            )
+        else:
+            train = T.Compose(
+                [
+                    T.Resize(self.img_size),
+                    T.CenterCrop(self.img_size),
+                    T.ToTensor(),
+                    normalize,
+                ]
+            )
+        val = T.Compose(
+            [
+                T.Resize(self.img_size),
+                T.CenterCrop(self.img_size),
+                T.ToTensor(),
+                normalize,
+            ]
+        )
+        return train, val
+
+    def _resolve_image_paths(self, df, inp):
+        paths = inp.resolve_media_paths(df, project_root=self._project_root())
+        empty = [p for p in paths.tolist() if not p]
+        if empty:
+            raise ValueError(
+                f"{len(empty)} row(s) have an empty/unresolvable image path. "
+                "Check the image column and media_dir in the task spec."
+            )
+        return paths.tolist()
+
+    def fit(self, df, variant=None):
+        import random
+
+        import timm
+        import torch
+        from torch.utils.data import DataLoader
+
+        if variant not in self.task_spec.inputs_dict:
+            raise ValueError("Vision model requires an explicitly declared input variant")
+        inp = self.task_spec.inputs_dict[variant]
+        if inp.type != "image":
+            raise ValueError(
+                f"Vision model requires an 'image' input variant, got '{inp.type}'. "
+                "Declare an image input variant (image path column + media_dir) in the task spec."
+            )
+        image_paths = self._resolve_image_paths(df, inp)
+        missing_files = [p for p in image_paths if not Path(p).exists()]
+        if missing_files:
+            raise FileNotFoundError(
+                f"{len(missing_files)} image file(s) not found, e.g. {missing_files[:3]}"
+            )
+
+        random.seed(self.seed)
+        torch.manual_seed(self.seed)
+        np.random.seed(int(self.seed) % (2**32))
+        device = self._resolve_device()
+        train_tf, _ = self._build_transforms()
+
+        for key, st in self.task_spec.subtasks.items():
+            task_type = str(getattr(st, "task_type", "")).lower()
+            if task_type in ("regression", "ranking"):
+                raise ValueError(
+                    "Built-in vision model supports classification subtasks only; "
+                    f"subtask '{key}' is '{task_type}'. Use a task model plugin for regression."
+                )
+            col = getattr(st, "column", None) or key
+            if col not in df:
+                raise ValueError(f"Target column '{col}' not found in the training frame")
+            classes = list(getattr(st, "classes", []) or [])
+            if not classes:
+                classes = sorted(df[col].dropna().unique().tolist(), key=str)
+            if not classes:
+                raise ValueError(f"Cannot determine classes for vision subtask '{key}'")
+            label_to_idx = {str(c): i for i, c in enumerate(classes)}
+            targets = df[col].tolist()
+            dataset = _VisionClassificationDataset(image_paths, targets, label_to_idx, train_tf)
+            loader = DataLoader(dataset, batch_size=self.batch_size, shuffle=True, num_workers=0)
+            model = timm.create_model(
+                self.backbone, num_classes=len(classes), pretrained=self.pretrained
+            )
+            model = model.to(device)
+            optimizer = torch.optim.AdamW(
+                model.parameters(), lr=self.lr, weight_decay=self.weight_decay
+            )
+            criterion = torch.nn.CrossEntropyLoss()
+            model.train()
+            for _ in range(self.epochs):
+                for images, labels in loader:
+                    images = images.to(device)
+                    labels = labels.to(device)
+                    optimizer.zero_grad()
+                    loss = criterion(model(images), labels)
+                    loss.backward()
+                    optimizer.step()
+            self.fitted_models[key] = (model, classes)
+            self.estimator_metadata[key] = {
+                "class": "TimmVisionModel",
+                "backbone": self.backbone,
+                "num_classes": len(classes),
+                "params": dict(self.kwargs),
+                "features": list(inp.source_columns),
+            }
+        return self
+
+    def predict(self, df, variant=None):
+        import torch
+        from torch.utils.data import DataLoader
+
+        if variant not in self.task_spec.inputs_dict:
+            raise ValueError("Vision model requires an explicitly declared input variant")
+        inp = self.task_spec.inputs_dict[variant]
+        image_paths = self._resolve_image_paths(df, inp)
+        device = self._resolve_device()
+        _, val_tf = self._build_transforms()
+        result = {}
+        for key, (model, classes) in self.fitted_models.items():
+            dataset = _VisionClassificationDataset(image_paths, [0] * len(image_paths), {}, val_tf)
+            loader = DataLoader(dataset, batch_size=self.batch_size, shuffle=False, num_workers=0)
+            model.eval()
+            proba_batches = []
+            with torch.no_grad():
+                for images, _ in loader:
+                    images = images.to(device)
+                    proba_batches.append(torch.softmax(model(images), dim=1).cpu().numpy())
+            proba = (
+                np.concatenate(proba_batches, axis=0)
+                if proba_batches
+                else np.zeros((0, len(classes)), dtype=float)
+            )
+            pred_idx = proba.argmax(axis=1)
+            result[key] = np.array([classes[i] for i in pred_idx])
+            result[f"proba_{key}"] = proba
+            result[f"classes_{key}"] = list(classes)
+        return result
+
+    def num_parameters(self):
+        total = 0
+        for model, _ in self.fitted_models.values():
+            total += sum(param.numel() for param in model.parameters())
+        return max(total, 1)
+
+
 def available_model_names() -> List[str]:
     """Names accepted by :func:`create_model` (the generic built-in registry).
 
@@ -1029,13 +1273,14 @@ def available_model_names() -> List[str]:
         XGBoostModel,
         CatBoostModel,
         RandomForestModel,
+        TimmVisionModel,
     ):
         names.update(getattr(cls, "NAMES", ()))
     return sorted(names)
 
 
 def create_model(task_spec, model_name="baseline", **kwargs):
-    """Unified factory creating built-in models across linear, and GBDT families."""
+    """Unified factory creating built-in models across linear, GBDT, and vision families."""
     name_clean = str(model_name).lower()
     if name_clean in DummyBaselineModel.NAMES:
         return DummyBaselineModel(task_spec, model_name, **kwargs)
@@ -1049,6 +1294,8 @@ def create_model(task_spec, model_name="baseline", **kwargs):
         return CatBoostModel(task_spec, model_name, **kwargs)
     if name_clean in RandomForestModel.NAMES:
         return RandomForestModel(task_spec, model_name, **kwargs)
+    if name_clean in TimmVisionModel.NAMES:
+        return TimmVisionModel(task_spec, model_name, **kwargs)
     raise ValueError(
         f"Unsupported built-in model {model_name}; configure a plugin/factory"
     )
