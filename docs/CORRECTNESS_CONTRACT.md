@@ -8,7 +8,6 @@ This document specifies the invariants, evidence contracts, and verification gat
 
 ### Canonical Runner
 - The canonical execution entry point for local and remote runs is `harness.runner` (`ai-harness-run`).
-- The legacy script `train.py` delegates directly to `harness.runner`.
 
 ### Supported Built-in Estimators
 - Built-in estimators include: `baseline`, `logistic_regression`, `ridge`, `tfidf_logistic_regression`, and `tfidf_ridge`.
