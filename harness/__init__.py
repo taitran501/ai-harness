@@ -14,6 +14,10 @@ working via ``sys.modules`` registration.
 
 from __future__ import annotations
 
+# Single source of truth for the package version; pyproject.toml reads this
+# dynamically via [tool.setuptools.dynamic] version = {attr = "harness.__version__"}.
+__version__ = "0.2.0"
+
 # name -> the harness submodule that defines it.
 _LAZY_MAP = {
     # tree_journal
