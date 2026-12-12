@@ -132,10 +132,12 @@ Priority order (value ÷ risk):
    "0 tags / no version source" gap.
 2. **Root `train.py`** (small): verify zero references, then remove (it only
    wraps `harness.runner.main`, already shipped as `ai-harness-run`).
-3. **Bridge layer split** (large, highest debt): `bridge_actions.py` (2249) +
-   `agent_bridge.py` (2157) → `harness/bridge/` package split by domain
-   (sessions, experiments, validation, submissions, research). One domain per
-   PR, no behavior change, tests move with the code.
+3. **Bridge layer split** (implemented in `refactor/split-bridge-layer`):
+   the 32 handlers in `bridge_actions.py` now live in nine domain mixins under
+   `harness/bridge/actions/`; HUD rendering and parameter normalization have
+   their own modules. Existing imports and `AgentBridge` behavior are preserved.
+   Session/context/execution orchestration remains in `agent_bridge.py` for a
+   later bounded split if needed.
 4. **`dashboard_server.py`** (1698): split route groups (telemetry,
    competition-state, cloud, llm, environment) behind a small router.
 5. **`competition_state.py`** (1635) / **`runner.py`** (1431): separate state

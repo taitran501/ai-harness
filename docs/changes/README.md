@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-12 | Split bridge action handlers by domain and extract HUD/parameter helpers without changing behavior | Pending | [split-bridge-layer](split-bridge-layer.md) |
 | 2026-12-12 | Versioning hygiene: single-source `__version__` in harness, dynamic version in pyproject | [#139](https://github.com/taitran501/ai-harness/pull/139) | [versioning-hygiene](versioning-hygiene.md) |
 | 2026-12-12 | Remove root `train.py` wrapper (duplicates `ai-harness-run`) | [#140](https://github.com/taitran501/ai-harness/pull/140) | [train-script-removal](train-script-removal.md) |
 | 2026-12-11 | Legacy .ml-harness workspace fallback removal (Phase 2, Option B): detection honors .ai-harness only; cleaner/hygiene migration aids kept | Working tree | [ml-harness-legacy-fallback-removal](ml-harness-legacy-fallback-removal.md) |
