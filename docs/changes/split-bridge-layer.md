@@ -1,10 +1,10 @@
 # Split the bridge layer by responsibility
 
 - **Date**: 2026-12-12
-- **PR**: pending
+- **PR**: [#141](https://github.com/taitran501/ai-harness/pull/141)
 - **Branch**: `refactor/split-bridge-layer`
 - **Status**: open
-- **Commits**: pending
+- **Commits**: `305e079`
 
 ## Why
 
