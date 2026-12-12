@@ -16,6 +16,8 @@ already provides. It was a confusing duplicate entry point in a framework repo
 ## What changed
 
 - Deleted the root `train.py`.
+- Removed the stale `train.py` reference from `docs/CORRECTNESS_CONTRACT.md`
+  (the canonical-runner section no longer mentions the deleted wrapper).
 - Added this change doc + index row.
 
 ## Approach
@@ -23,10 +25,13 @@ already provides. It was a confusing duplicate entry point in a framework repo
 Verified removal safety with a repo-wide `git grep` for `train.py`. The only
 hits are: (a) a docstring example in `kernel_dispatch.py`, (b) the "do NOT write
 loose scripts (e.g. `train.py`)" guardrail text in `project.py`, (c)
-skill-injector examples using `scratch/my_train.py`, and (d) test fixtures using
-`train.py`/`stage_train.py`/`dummy_train.py` as arbitrary sample names. None
-import or execute the root file. The `ai-harness-run` entry point
-(`harness.runner:main`) fully covers its functionality, so nothing is lost.
+skill-injector examples using `scratch/my_train.py`, (d) test fixtures using
+`train.py`/`stage_train.py`/`dummy_train.py` as arbitrary sample names, and
+(e) a benign-command string in `test_framework_adoption.py` that is never
+executed. None import or execute the root file. The single stale documentation
+reference (`docs/CORRECTNESS_CONTRACT.md`) was removed in this PR. The
+`ai-harness-run` entry point (`harness.runner:main`) fully covers its
+functionality, so nothing is lost.
 
 ## Evidence
 
