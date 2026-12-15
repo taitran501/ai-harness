@@ -11,8 +11,10 @@ import math
 import os
 import re
 import uuid
+from collections import OrderedDict
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from threading import Lock
 
 import numpy as np
 import pandas as pd
@@ -21,13 +23,43 @@ import yaml
 from harness.artifacts import digest, sha256, validate_run
 from harness.evaluation import metric_name
 from harness.io_utils import atomic_write_json
+from harness.paired_f1 import F1_METRICS, PreparedF1
 from harness.intervention import (
     assess_intervention, changed_settings, enforce_intervention, intervention_contract, normalized_execution,
 )
 from harness.policy_schema import validate_document
 from harness.state_store import transaction, workspace_lock
 
-_EVALUATION_CACHE = {}
+_EVALUATION_CACHE = OrderedDict()
+_EVALUATION_CACHE_LOCK = Lock()
+_CACHE_LIMIT = 128
+
+
+def _evaluation_key(receipt):
+    """Keep the persisted v1 index compatible across harness versions."""
+    return digest({k: receipt[k] for k in ("rule_sha256", "policy_sha256", "evidence_sha256", "candidate", "preregistered")})
+
+
+def _cache_key(directory, receipt):
+    return (directory.resolve(), _evaluation_key(receipt), receipt["rule_id"], digest(receipt["comparison_slot"]))
+
+
+def _cached_evaluation(project, receipt):
+    """Reuse process-local computations only while the indexed receipt is intact."""
+    directory = policy_directory(project)
+    key = _cache_key(directory, receipt)
+    with _EVALUATION_CACHE_LOCK:
+        cached = _EVALUATION_CACHE.get(key)
+        if cached is None:
+            return None
+        _EVALUATION_CACHE.move_to_end(key)
+    index = json.loads((directory / "evaluations.json").read_text(encoding="utf-8"))
+    if index["evaluations"].get(_evaluation_key(receipt)) != cached["evaluation_id"]:
+        return None
+    stored = read_decision_evaluation(directory / (cached["evaluation_id"] + ".json"))
+    if stored != cached:
+        raise ValueError("DECISION_EVALUATION_INTEGRITY: cached receipt changed")
+    return DecisionEvaluationV1(copy.deepcopy(cached))
 
 
 def utc_now():
@@ -326,6 +358,8 @@ def verified_comparison_evidence(project, evaluation_id, *, task_spec=None, plug
     if evaluation_id not in index["evaluations"].values():
         raise ValueError("Evaluation is not indexed in this workspace")
     receipt = read_decision_evaluation(directory / f"{evaluation_id}.json")
+    if index["evaluations"].get(_evaluation_key(receipt)) != evaluation_id:
+        raise ValueError("Evaluation index does not match the comparison")
     if (not receipt["preregistered"] or receipt["checks"]["identity"] != "pass"
             or receipt["candidate"]["id"] == receipt["control"]["id"]):
         raise ValueError("A preregistered paired comparison is required")
@@ -635,28 +669,35 @@ def paired_metric_bootstrap(truth, candidate, control, scorer, *, direction="max
     else:
         strata_indices = None
     rng, gains, invalid = np.random.default_rng(seed), [], 0
-    for _ in range(resamples):
-        if units is not None:
-            indices = np.concatenate([units[i] for i in rng.integers(0, len(units), size=len(units))])
-        elif strata_indices is not None:
-            indices = np.concatenate([rng.choice(s, len(s), replace=True) for s in strata_indices])
-        else:
-            indices = rng.integers(0, n, n)
-        try:
-            a, b = scorer(truth, candidate, indices), scorer(truth, control, indices)
-            gain = float(a - b if direction == "maximize" else b - a)
-            if not math.isfinite(gain):
-                raise ValueError("Undefined bootstrap metric")
-            gains.append(gain)
-        except (ValueError, KeyError, IndexError, ZeroDivisionError):
-            invalid += 1
+    differences = (scorer.paired_differences(candidate, control, rng, resamples, units, strata_indices)
+                   if isinstance(scorer, PreparedF1) else None)
+    if differences is not None:
+        valid = np.isfinite(differences)
+        invalid = int((~valid).sum())
+        gains = (differences[valid] if direction == "maximize" else -differences[valid]).tolist()
+    else:
+        for _ in range(resamples):
+            if units is not None:
+                indices = np.concatenate([units[i] for i in rng.integers(0, len(units), size=len(units))])
+            elif strata_indices is not None:
+                indices = np.concatenate([rng.choice(s, len(s), replace=True) for s in strata_indices])
+            else:
+                indices = rng.integers(0, n, n)
+            try:
+                a, b = scorer(truth, candidate, indices), scorer(truth, control, indices)
+                gain = float(a - b if direction == "maximize" else b - a)
+                if not math.isfinite(gain):
+                    raise ValueError("Undefined bootstrap metric")
+                gains.append(gain)
+            except (ValueError, KeyError, IndexError, ZeroDivisionError):
+                invalid += 1
     alpha = (1 - confidence_level) / max_comparisons
     return dict(method="paired_bootstrap", unit="group" if groups is not None else "row", units=len(units) if units is not None else n,
                 resamples=resamples, seed=seed, alpha=alpha, lower_bound=float(np.quantile(gains, alpha)) if gains else None,
                 upper_bound=None, invalid_resamples=invalid)
 
 
-def _prepare_macro_f1(task_spec, candidate, control):
+def _prepare_f1(task_spec, candidate, control):
     """Encode one fixed label vocabulary once for both sides of a paired bootstrap."""
     from harness.evaluation import _normalize_class_array, _normalize_class_value
     from harness.oof_revalidation import build_variant_predictions
@@ -669,7 +710,7 @@ def _prepare_macro_f1(task_spec, candidate, control):
     sub = next(iter(task_spec.subtasks.values()))
     if (sub.task_type not in {"binary_classification", "multiclass_classification"}
             or not sub.classes or sub.column_prefix or sub.condition or sub.weight <= 0
-            or metric_name(sub.primary_metric) != "macro_f1"):
+            or metric_name(sub.primary_metric) not in F1_METRICS):
         return None
     for item in (candidate, control):
         if (type(item["plugin"]).evaluate_predictions is not TaskPlugin.evaluate_predictions
@@ -697,15 +738,7 @@ def _prepare_macro_f1(task_spec, candidate, control):
         return None
     prepared = {}
 
-    def score(truth, frame, indices):
-        actual = y[indices]
-        predicted = prepared[id(frame)][indices]
-        support = np.bincount(actual, minlength=size) + np.bincount(predicted, minlength=size)
-        hits = np.bincount(actual[actual == predicted], minlength=size)
-        # Declared classes absent from a draw contribute zero, just as in evaluate().
-        f1 = np.divide(2.0 * hits, support, out=np.zeros(size), where=support != 0)
-        # Mirror the generic weighted aggregate, including its float rounding.
-        return float(f1.mean()) * sub.weight / sub.weight
+    score = PreparedF1(y, prepared, size, metric_name(sub.primary_metric), sub.weight)
 
     for item in (candidate, control):
         frame = item["frame"]
@@ -803,13 +836,9 @@ def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, 
             write_decision_evaluation(project, receipt)
             return receipt
         # Revalidate live evidence and registration above before reusing expensive uncertainty.
-        cache_key = digest({k: receipt[k] for k in ("rule_sha256", "policy_sha256", "evidence_sha256", "candidate", "preregistered")})
-        if cache_key in _EVALUATION_CACHE:
-            # Only machine-computed values from this process are reusable as
-            # results. A loaded JSON outcome/interval is never a computation.
-            cached = copy.deepcopy(_EVALUATION_CACHE[cache_key])
-            read_decision_evaluation(policy_directory(project) / (cached["evaluation_id"] + ".json"))
-            return DecisionEvaluationV1(cached)
+        cached = _cached_evaluation(project, receipt)
+        if cached is not None:
+            return cached
         uncertainty = rule.uncertainty
         if uncertainty["method"] != "paired_bootstrap":
             raise EvidenceNotComparable(["UNSUPPORTED_METRIC_PROTOCOL"])
@@ -826,8 +855,8 @@ def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, 
             result = score_predictions(task_spec, a["plugin"], a["context"], a["cfg"], sampled_truth,
                                        build_variant_predictions(sampled_frame, task_spec))
             return selected_score(result)
-        if rule.metric["scope"] == "primary" and rule.metric["name"] == "macro_f1":
-            scorer = _prepare_macro_f1(task_spec, a, b) or scorer
+        if rule.metric["scope"] == "primary" and rule.metric["name"] in F1_METRICS:
+            scorer = _prepare_f1(task_spec, a, b) or scorer
         # Exact additive metrics avoid rebuilding DataFrames and unrelated metric
         # diagnostics on every resample. Custom scorers and routing keep the full
         # plugin adapter. Verify the fast adapter against both recomputed scores.
@@ -892,7 +921,7 @@ def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, 
 def write_decision_evaluation(project, receipt):
     validate_document("decision_evaluation", receipt)
     directory = policy_directory(project)
-    key = digest({k: receipt[k] for k in ("rule_sha256", "policy_sha256", "evidence_sha256", "candidate", "preregistered")})
+    key = _evaluation_key(receipt)
     with workspace_lock(directory):
         index_path = directory / "evaluations.json"
         with transaction(index_path, {"evaluations": {}}) as state:
@@ -911,7 +940,11 @@ def write_decision_evaluation(project, receipt):
                 receipt["evaluation_id"] = "evaluation-" + digest({k: v for k, v in receipt.items() if k != "evaluation_id"})
                 atomic_write_json(directory / (receipt["evaluation_id"] + ".json"), dict(receipt))
                 state["evaluations"][key] = receipt["evaluation_id"]
-            _EVALUATION_CACHE[key] = copy.deepcopy(dict(receipt))
+            if receipt.get("uncertainty") is not None:
+                with _EVALUATION_CACHE_LOCK:
+                    _EVALUATION_CACHE[_cache_key(directory, receipt)] = copy.deepcopy(dict(receipt))
+                    if len(_EVALUATION_CACHE) > _CACHE_LIMIT:
+                        _EVALUATION_CACHE.popitem(last=False)
     from harness.stagnation import StagnationController
     states = StagnationController(project).reconcile_results([receipt])
     for state in states.values():
