@@ -410,7 +410,7 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "budget",
             "stop_rule",
         ],
-        "optional": {},
+        "optional": {"intervention_paths": None, "confounder_review": None, "ablation_plan": None},
         "description": "Predeclare a structured DecisionRuleV1 mapping before execution; legacy text remains an unverified plan.",
     },
     "trace_research_insight": {

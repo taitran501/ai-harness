@@ -237,6 +237,15 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
     def _review_research_config(self, cfg, params, for_execution=False):
         reason = params.get("revisit_reason") or cfg.get("research", {}).get("revisit_reason", "")
         review = self._research_memory().review(cfg, reason, for_execution=for_execution)
+        if for_execution:
+            from harness.decision_rules import verify_probe_link
+            from harness.intervention import enforce_intervention
+            verify_probe_link(self.project, cfg.get("research") or {})
+            change = review.get("change_review", {})
+            if change.get("source") == "registered_control" and change.get("status") == "unavailable":
+                raise ValueError("INTERVENTION_CONTROL_UNAVAILABLE: revalidate the registration and its control")
+            if change.get("intervention"):
+                enforce_intervention(change["intervention"])
         if not review["allowed"]:
             if not review["exact_config_matches"] and review["novelty"]["requires_revisit_reason"]:
                 signal = review["novelty"]

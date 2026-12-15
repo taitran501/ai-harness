@@ -21,6 +21,9 @@ import yaml
 from harness.artifacts import digest, sha256, validate_run
 from harness.evaluation import metric_name
 from harness.io_utils import atomic_write_json
+from harness.intervention import (
+    assess_intervention, changed_settings, enforce_intervention, intervention_contract, normalized_execution,
+)
 from harness.policy_schema import validate_document
 from harness.state_store import transaction, workspace_lock
 
@@ -277,6 +280,13 @@ def resolve_evidence(reference, *, project, task_spec, plugin=None):
                 evidence_sha256=digest(manifest), config_sha256=digest(cfg))
 
 
+def _execution_binding(project, task_spec, cfg, registration):
+    contract = registration.get("intervention_contract")
+    if contract is None:
+        return None  # Existing comparison slots predate intervention verification.
+    return digest({"contract": contract, "execution": normalized_execution(project.root, task_spec, cfg)})
+
+
 def _matching_comparison_slot(project, registration, run):
     """Match local or imported run configuration to the original reservation."""
     rule_id = registration["rule_id"]
@@ -298,6 +308,8 @@ def _matching_comparison_slot(project, registration, run):
                     and run["manifest"].get("config_sha256") == slot["source_config_sha256"]
                     and research == slot.get("captured_research"))
     if slot["config_sha256"] != run["config_sha256"] and not remote_match:
+        return None
+    if slot.get("intervention_sha256") != _execution_binding(project, run["context"].task_spec, run["cfg"], registration):
         return None
     return dict(family_id=family_id, index=slot["index"], max_comparisons=family["max_comparisons"])
 
@@ -343,12 +355,15 @@ def verified_gain_evidence(project, evaluation_id, *, task_spec=None, plugin=Non
     return receipt, runs
 
 
-def register_decision_rule(rule, *, project, task_spec, plugin=None):
+def register_decision_rule(rule, *, project, task_spec, plugin=None, intervention_paths=None,
+                           confounder_review=None, ablation_plan=None):
     project, rule = _project(project), _rule(rule)
+    contract = intervention_contract(intervention_paths, confounder_review, ablation_plan)
     policy = resolve_research_policy(project, task_spec)
     _validate_rule_policy(rule, policy, task_spec)
     control = resolve_evidence(rule.control, project=project, task_spec=task_spec, plugin=plugin)
     registration = dict(rule_id="rule-" + uuid.uuid4().hex, rule=rule.to_dict(), rule_sha256=digest(rule.to_dict()),
+                        intervention_contract=contract,
                         registered_at=utc_now(), policy_sha256=digest(policy.to_dict()),
                         policy=policy.to_dict(),
                         control_evidence_sha256=control["evidence_sha256"], comparison_identity_sha256=digest(control["identity"]))
@@ -359,6 +374,7 @@ def register_decision_rule(rule, *, project, task_spec, plugin=None):
                 "max_comparisons": rule.multiplicity["max_comparisons"], "control_sha256": control["evidence_sha256"], "slots": {}})
             if family["max_comparisons"] != rule.multiplicity["max_comparisons"] or family["control_sha256"] != control["evidence_sha256"]:
                 raise ValueError("Comparison family cannot change control or horizon")
+            family.setdefault("intervention_digests", {})[registration["rule_id"]] = digest(contract)
         atomic_write_json(directory / (registration["rule_id"] + ".json"), registration)
     return registration
 
@@ -369,12 +385,39 @@ def load_registration(project, rule_id):
     value = json.loads((policy_directory(project) / (rule_id + ".json")).read_text(encoding="utf-8"))
     if value["rule_id"] != rule_id or digest(value["rule"]) != value["rule_sha256"]:
         raise ValueError("Corrupt rule registration")
+    directory = policy_directory(project)
+    state = json.loads((directory / "comparison_families.json").read_text(encoding="utf-8"))
+    family = state["families"][value["rule"]["multiplicity"]["family_id"]]
+    expected = family.get("intervention_digests", {}).get(rule_id)
+    if expected is not None or "intervention_contract" in value:
+        if expected != digest(value.get("intervention_contract")):
+            raise ValueError("Intervention contract changed since preregistration")
     return value
+
+
+def verify_probe_link(project, research):
+    """A linked structured plan cannot be downgraded to an unregistered run."""
+    plan_id, insight_id = research.get("probe_plan_id"), research.get("insight_id")
+    if not (plan_id or insight_id):
+        return
+    from harness.research_memory import validate_research_state
+    from harness.state_store import read_json_state
+    state = read_json_state(_project(project).artifacts_dir / "research_memory.json",
+                            default_factory=lambda: {"entries": []}, validate=validate_research_state)
+    plans = [p for p in state["entries"] if p["kind"] == "probe_plan"]
+    plan = next((p for p in reversed(plans) if p["id"] == plan_id), None)
+    if plan is None and insight_id:
+        plan = next((p for p in reversed(plans) if p.get("insight_id") == insight_id), None)
+    if plan and plan.get("rule_id") and (plan["rule_id"] != research.get("decision_rule_id")
+                                        or plan["id"] != plan_id or plan["insight_id"] != insight_id):
+        raise ValueError("INTERVENTION_PLAN_LINK: supply the registered insight_id, probe_plan_id "
+                         "and decision_rule_id together")
 
 
 def reserve_comparison_slot(project, task_spec, cfg, *, plugin=None, resolved_scope=None):
     """Called by the runner before training, never by post-hoc decision notes."""
     research = cfg.get("research", {})
+    verify_probe_link(project, research)
     rule_id = research.get("decision_rule_id")
     if not rule_id:
         return None
@@ -398,17 +441,27 @@ def reserve_comparison_slot(project, task_spec, cfg, *, plugin=None, resolved_sc
     manifest = project.artifacts_dir / candidate_id / "artifact_manifest.json"
     if manifest.exists() and json.loads(manifest.read_text())["status"] == "COMPLETED":
         raise ValueError("Cannot preregister a completed result")
+    contract = registration.get("intervention_contract")
+    if contract is not None:
+        control = resolve_evidence(rule.control, project=project, task_spec=task_spec, plugin=plugin)
+        if control["evidence_sha256"] != registration["control_evidence_sha256"]:
+            raise ValueError("Intervention control changed since preregistration")
+        changes = changed_settings(normalized_execution(project.root, task_spec, control["cfg"]),
+                                   normalized_execution(project.root, task_spec, cfg))
+        enforce_intervention(assess_intervention(contract, changes))
+    binding = _execution_binding(project, task_spec, cfg, registration)
     with transaction(policy_directory(project) / "comparison_families.json", {"families": {}}) as state:
         family = state["families"][rule.multiplicity["family_id"]]
         key = rule_id + ":" + candidate_id
         reservation = family["slots"].get(key)
         if reservation:
-            if reservation["config_sha256"] != digest(cfg):
+            if reservation["config_sha256"] != digest(cfg) or reservation.get("intervention_sha256") != binding:
                 raise ValueError("Reserved candidate configuration changed")
             return reservation
         if len(family["slots"]) >= family["max_comparisons"]:
             raise DecisionRuleNotSatisfied(["COMPARISON_BUDGET_EXHAUSTED"])
         reservation = dict(rule_id=rule_id, candidate_id=candidate_id, index=len(family["slots"]) + 1,
+                           intervention_sha256=binding,
                            config_sha256=digest(cfg), reserved_at=utc_now(), probe_plan_id=research.get("probe_plan_id"))
         family["slots"][key] = reservation
         return reservation
@@ -457,6 +510,8 @@ def prepare_remote_research(project, config_path, *, effective_config=None):
     if blocker:
         raise DecisionRuleNotSatisfied(["STAGNATION_PAUSE"])
     has_rule = bool(research.get("decision_rule_id"))
+    if not has_rule:
+        verify_probe_link(project, research)
     citation_required = bool(citation_dependencies) or grounding.get("source_type") == "kaggle_discussion"
     if not has_rule and not citation_required:
         return None
@@ -513,6 +568,11 @@ def validate_remote_research_capsule(project, config_path, cfg):
             digest(registration.get("rule")) != registration.get("rule_sha256") or
             reservation.get("captured_research") != research):
             raise ValueError("Remote research rule capsule/config binding mismatch")
+        if registration.get("intervention_contract") is not None:
+            from harness.task_spec import load_active_task_spec
+            spec = load_active_task_spec(project.task_config_path)
+            if reservation.get("intervention_sha256") != _execution_binding(project, spec, cfg, registration):
+                raise ValueError("Remote intervention binding mismatch")
     citation_admission = capsule.get("citation_admission") or {"admission": "not_applicable"}
     if citation_required:
         from harness.citation_audit import validate_portable_citation_bundle
