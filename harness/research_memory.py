@@ -21,6 +21,7 @@ import yaml
 
 from harness.artifacts import contract_identity, digest, validate_run
 from harness.io_utils import atomic_write_text
+from harness.research_novelty import mechanism_id as normalize_mechanism_id, novelty_review, repeat_signatures
 from harness.state_store import transaction, workspace_lock, read_json_state, StateIntegrityError
 
 
@@ -881,10 +882,12 @@ class ResearchMemory:
                     diag = json.loads((folder / "diagnostics.json").read_text(encoding="utf-8"))
                     if not isinstance(diag, dict):
                         raise ValueError("Diagnostics must be a mapping")
+                execution = self._execution_config(cfg)
                 record = {
                     "exp_id": manifest["exp_id"],
                     "path": str(folder),
-                    "fingerprint": self.fingerprint(cfg),
+                    "fingerprint": digest({"scope": self.scope, "execution": execution}),
+                    "repeat_signatures": repeat_signatures(execution),
                     **self._narrative(cfg),
                     "model": cfg.get("model", {}),
                     "insight_id": (cfg.get("research") or {}).get("insight_id"),
@@ -935,7 +938,7 @@ class ResearchMemory:
                  "control", "expected_observation", "alternative_explanation",
                  "decision_rule", "budget", "stop_rule", "claimed_outcome", "effective_outcome", "verification_status",
                  "rule_id", "evaluation_id", "reason_codes", "family_id", "source_refs",
-                 "review_id", "map_digest", "run_count_at_review", "changes_since_last_review",
+                 "mechanism_id", "review_id", "map_digest", "run_count_at_review", "changes_since_last_review",
                  "supported_mechanisms", "rejected_mechanisms", "highest_priority_untouched",
                  "next_probe_rationale", "budget_limit", "revisit_conditions") if key in record}
 
@@ -984,7 +987,7 @@ class ResearchMemory:
                        citation_claims: Optional[List[Dict[str, Any]]] = None,
                        citation_audit_refs: Optional[List[str]] = None,
                        empirical_status: str = "hypothesis",
-                       decision_evaluation_id: Optional[str] = None):
+                       decision_evaluation_id: Optional[str] = None, mechanism_id: Optional[str] = None):
         from harness.macro_research import family_id as normalize_family
         if source_refs is not None and (not isinstance(source_refs, list) or
                 any(not isinstance(ref, str) or not ref.strip() for ref in source_refs)):
@@ -1028,6 +1031,7 @@ class ResearchMemory:
             if parent_insight_id:
                 self._insight(parent_insight_id)
             return self._append("insight", **fields, evidence=evidence_list,
+                mechanism_id=normalize_mechanism_id(mechanism_id),
                 parent_insight_id=parent_insight_id, session_id=session_id,
                 family_id=normalize_family(family_id), source_refs=list(source_refs or []),
                 citation_claims=list(citation_claims or []), citation_audit_refs=list(citation_audit_refs or []),
@@ -1262,7 +1266,8 @@ class ResearchMemory:
         fp = digest({"scope": self.scope, "execution": execution})
         exp_id = cfg.get("experiment", {}).get("id")
         runs = self.sync()
-        records = [*self.entries(), *runs]
+        entries = self.entries()
+        records = [*entries, *runs]
         exact, neighbors, mechanism_matches = [], [], []
         model = cfg.get("model", {})
         mechanism_key = self._mechanism_key(model)
@@ -1303,17 +1308,24 @@ class ResearchMemory:
                 raise ValueError("Linked insight needs plan_research_probe before implementation or execution")
         from harness.citation_audit import enforce_citation_admission
         citation_admission = enforce_citation_admission(self.root, cfg, action="research_config_review")
+        reason = revisit_reason or (cfg.get("research") or {}).get("revisit_reason", "")
+        if not isinstance(reason, str):
+            raise ValueError("revisit_reason must be text")
+        reason = reason.strip()
+        novelty = novelty_review(execution, fp, entries, runs, insight_id, reason)
         return {"fingerprint": fp, "exact_config_matches": exact[:8], "research_trace": trace_state,
+                "novelty": novelty,
                 "change_review": self._change_review(cfg, execution, runs, fp),
                 "related_approaches": neighbors[:8], "mechanism_matches": mechanism_matches[:5],
                 "citation_admission": citation_admission,
-                "revisit_reason": str(revisit_reason).strip(),
-                "allowed": not exact or bool(str(revisit_reason).strip()),
+                "revisit_reason": reason,
+                "allowed": (not exact or bool(reason)) and not (for_execution and novelty["requires_revisit_reason"]),
                 "interpretation": "Exact means same declared execution config; related is lexical advisory only; "
                     "mechanism_matches lists earlier work on the same model family (advisory). "
                     "change_review describes config keys only. For multiple axes explain confounders "
                     "and plan ablations. Seed or parameter changes alone do not establish novelty. "
-                    "Explain changed mechanism or provide revisit_reason for replication/data/code changes."}
+                    "Unmatched is not proof of novelty. Supply revisit_reason before full validation "
+                    "when novelty.requires_revisit_reason is true."}
 
     def propose(self, cfg, revisit_reason="", session_id=None):
         # Serialize check-and-register to prevent two agents claiming a new config.
@@ -1326,7 +1338,7 @@ class ResearchMemory:
                          insight_id=(cfg.get("research") or {}).get("insight_id"),
                          probe_plan_id=(review.get("research_trace") or {}).get("latest_plan_id"),
                          fingerprint=review["fingerprint"], model=cfg.get("model", {}),
-                         **self._narrative(cfg), revisit_reason=str(revisit_reason), session_id=session_id,
+                         **self._narrative(cfg), revisit_reason=review["revisit_reason"], session_id=session_id,
                          evidence_status="unrun_proposal")
         return review
 

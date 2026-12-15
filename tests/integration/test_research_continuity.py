@@ -150,6 +150,58 @@ class ResearchContinuity(unittest.TestCase):
         with mock.patch.object(self.spec, "resolve_seed", return_value=42):
             self.assertEqual(self.memory.review(cfg)["change_review"]["kind"], "same_config")
 
+    def test_parameter_sweep_requires_an_explanation_before_compute_after_restart(self):
+        self.full("one", .8, c=1)
+        self.full("replicate", .8, c=1.0)
+        cfg = config("third", 1.2)
+        self.assertEqual(self.memory.review(cfg)["novelty"]["kind"], "parameter_change")
+        second = self.full("two", .8, c=1.1)
+        bridge = AgentBridge(self.root)
+        # Use the sealed runs in the test's artifact directory.
+        restarted = ResearchMemory(self.root, self.artifacts, self.spec)
+        with patch.object(bridge, "_research_memory", return_value=restarted):
+            _, response = bridge.execute_action("review_hypothesis", params={"config": cfg})
+            signal = response.data["novelty"]
+            self.assertEqual(signal["kind"], "parameter_sweep")
+            self.assertEqual(signal["prior_parameter_variants"], 2)
+            self.assertEqual(signal["tuning_path"], "model.params.C")
+            self.assertTrue(signal["requires_revisit_reason"])
+            self.assertTrue(response.data["allowed"])
+            (self.root / "configs/third.yaml").write_text(yaml.safe_dump(cfg))
+            with patch("harness.resource_ledger.reserve") as reserve:
+                _, blocked = bridge.execute_action("run_full_validation",
+                    params={"config_path": "configs/third.yaml"}, user_approved=True)
+                self.assertIn("RESEARCH_REVISIT_REQUIRED", blocked.summary)
+                reserve.assert_not_called()
+            cfg["research"] = {"revisit_reason": "Check the predeclared boundary of the penalty range"}
+            self.assertTrue(bridge._review_research_config(cfg, {}, for_execution=True)["allowed"])
+            cfg["research"]["revisit_reason"] = "  "
+            (second / "metrics.json").write_text("{}")
+            self.assertTrue(bridge._review_research_config(cfg, {}, for_execution=True)["allowed"])
+
+    def test_different_inputs_and_unrun_proposals_do_not_establish_a_sweep(self):
+        self.full("first", .8)
+        self.memory.propose(config("unrun", 2))
+        self.assertTrue(self.memory.review(config("third", 3), for_execution=True)["allowed"])
+        self.full("second", .8, c=2)
+        cfg = config("different", 3)
+        cfg["data"]["selection_variant"] = "translated"
+        review = self.memory.review(cfg, for_execution=True)
+        self.assertEqual(review["novelty"]["kind"], "unmatched")
+        self.assertTrue(review["allowed"])
+
+    def test_seed_replication_uses_task_seed_and_requires_text_reason(self):
+        self.full("first", .8)
+        cfg = config("replica")
+        cfg["runtime"] = {"seed": 43}
+        with mock.patch.object(self.spec, "resolve_seed", side_effect=lambda seed: seed):
+            review = self.memory.review(cfg, for_execution=True)
+            self.assertEqual(review["novelty"]["kind"], "seed_replication")
+            self.assertFalse(review["allowed"])
+            self.assertTrue(self.memory.review(cfg, "Estimate seed variance", for_execution=True)["allowed"])
+            with self.assertRaisesRegex(ValueError, "must be text"):
+                self.memory.review(cfg, True, for_execution=True)
+
     def test_resolved_runtime_metadata_does_not_hide_completed_repeat(self):
         folder = self.full("old", .8)
         cfg = config("old")
@@ -417,6 +469,29 @@ class ResearchTraceTests(unittest.TestCase):
         self.assertFalse(self.memory.review(repeated)["allowed"])
         self.assertTrue(self.memory.review(repeated, "Measure replicate variance")["allowed"])
 
+    def test_mechanism_id_survives_rename_and_model_change_but_text_alone_is_advisory(self):
+        prior = self.insight(mechanism_id="Loss-Weighting")
+        self.full("previous", prior["id"])
+        new = self.insight()
+        self.plan(new["id"])
+        cfg = config("different")
+        cfg["model"] = {"name": "unrelated_architecture"}
+        cfg["research"] = {"insight_id": new["id"]}
+        review = self.memory.review(cfg, for_execution=True)
+        self.assertEqual(review["novelty"]["kind"], "similar_mechanism_text")
+        self.assertTrue(review["allowed"])
+        renamed = self.memory.record_insight(title="Rename", observation="Recall gap",
+            mechanism="Change error costs for rare classes", mechanism_id="loss-weighting",
+            next_action="Verify transfer to another model")
+        self.plan(renamed["id"])
+        cfg["research"]["insight_id"] = renamed["id"]
+        restarted = ResearchMemory(self.root, self.artifacts, self.spec)
+        review = restarted.review(cfg, for_execution=True)
+        self.assertEqual(review["novelty"]["kind"], "mechanism_reuse")
+        self.assertEqual(review["novelty"]["verified_run_ids"], ["previous"])
+        self.assertFalse(review["allowed"])
+        self.assertTrue(restarted.review(cfg, "Measure transfer across models", for_execution=True)["allowed"])
+
     def test_multiple_decisions_do_not_resurface_old_runs_and_tampering_requires_review(self):
         insight = self.insight()
         self.plan(insight["id"])
@@ -470,8 +545,9 @@ class ResearchTraceTests(unittest.TestCase):
     def test_bridge_preserves_links_on_repeat_and_records_failed_smoke_with_experiment(self):
         bridge = AgentBridge(self.root)
         _, recorded = bridge.execute_action("record_research_insight", params={"title": "Slice", "observation": "Recall gap",
-            "mechanism": "Weighting may help", "next_action": "Plan a probe"})
+            "mechanism": "Weighting may help", "mechanism_id": "Class-Weight", "next_action": "Plan a probe"})
         self.assertEqual(recorded.status, "SUCCESS")
+        self.assertEqual(recorded.data["mechanism_id"], "class-weight")
         insight_id = recorded.data["id"]
         plan = self.plan(insight_id)
         params = {key: value for key, value in plan.items() if key in {

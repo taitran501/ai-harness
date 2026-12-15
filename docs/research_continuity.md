@@ -109,6 +109,17 @@ Use `ai-harness-agent --project-root .`:
    axes, with a total path count. Explain any confounders and plan ablations
    when several axes change. These hints do not establish causal effects or
    replace the exact-repeat rule.
+   Inspect `novelty` for the matching verified run IDs. `unmatched` means the
+   checks found no matching history. It does not establish a new mechanism.
+   Supply a stable task-local `mechanism_id` such as `rare-label-weighting`
+   to `record_research_insight` via `--param-file` when comparing the same
+   mechanism across names or models. Different mechanisms in a broad
+   `family_id` can have different IDs. Matching prose alone is advisory.
+   Before bridge full validation, explain replications, reuse of an explicit
+   mechanism ID, or a third distinct value of a single numeric model parameter
+   in `research.revisit_reason`. Include what new evidence the comparison can
+   provide. Smoke tests remain available. Exact repeats still require a reason
+   at proposal time.
 4. Record `record_research_insight` and save its ID. Use `plan_research_probe` to
    state the control, one intervention, alternative explanation, expected result,
    budget, and decision/stop rules. Link `research.insight_id` in the config (or

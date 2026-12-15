@@ -384,12 +384,13 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "required": ["title", "observation", "mechanism", "next_action"],
         "optional": {"evidence": None, "parent_insight_id": None, "family_id": "unclassified", "source_refs": None,
                       "citation_claims": None, "citation_audit_refs": None, "empirical_status": "hypothesis",
-                      "decision_evaluation_id": None, "summary": None, "note": None},
+                      "decision_evaluation_id": None, "mechanism_id": None, "summary": None, "note": None},
         "parameter_types": {
             "title": "string",
             "summary": "string",
             "observation": "string",
             "mechanism": "string",
+            "mechanism_id": "string",
             "next_action": "string",
             "family_id": "string",
             "parent_insight_id": "string",
@@ -505,7 +506,7 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "run_full_validation": {
         "summary": "Execute full multi-fold cross-validation (local or remote).",
         "required": ["config_path"],
-        "optional": {"backend": None, "gpu": None, "force": False, "auto_audit": True},
+        "optional": {"backend": None, "gpu": None, "force": False, "auto_audit": True, "revisit_reason": None},
         "description": "Runs complete CV evaluation, writes immutable artifacts, and seals hashes.",
     },
     "inspect_experiment": {

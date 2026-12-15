@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # without this ref skip the preservation checks instead of silently
 # comparing against the wrong baseline.
 PRE_SPLIT_BASELINE = "b530113"
+SPLIT_COMMIT = "47d8302"
 HANDLER_DOMAINS = {
     "model_assets": ["_handle_model_assets_group"],
     "research": ["_handle_research_memory_group", "_handle_suggest_next_interventions"],
@@ -90,7 +91,7 @@ class BridgeModuleBoundaryTests(unittest.TestCase):
             )
         return self.original[name]
 
-    def test_handler_bodies_are_preserved_and_covered(self):
+    def test_split_preserved_handler_bodies_and_live_handlers_are_covered(self):
         baseline = self._baseline("bridge_actions")
         old = definitions(baseline)["ActionHandlerMixin"]
         old_methods = {n.name: n for n in old.body if isinstance(n, ast.FunctionDef)}
@@ -104,13 +105,20 @@ class BridgeModuleBoundaryTests(unittest.TestCase):
             domain_class = next(n for n in ast.parse(source).body if isinstance(n, ast.ClassDef))
             new_methods = {n.name: n for n in domain_class.body if isinstance(n, ast.FunctionDef)}
             self.assertEqual(set(names), set(new_methods))
+            # Check the historical move at the split commit. Live handlers can
+            # evolve, while their domain, signature and dispatch remain covered.
+            moved = self._git_show(f"{SPLIT_COMMIT}:harness/bridge/actions/{domain}.py")
+            self.assertIsNotNone(moved)
+            moved_class = next(n for n in ast.parse(moved).body if isinstance(n, ast.ClassDef))
+            moved_methods = {n.name: n for n in moved_class.body if isinstance(n, ast.FunctionDef)}
             for name in names:
                 with self.subTest(handler=name):
                     self.assertIs(getattr(module, name), getattr(bridge_actions.ActionHandlerMixin, name))
                     self.assertEqual(
                         source_segment(old_lines, old_methods[name]),
-                        source_segment(source.splitlines(keepends=True), new_methods[name]),
+                        source_segment(moved.splitlines(keepends=True), moved_methods[name]),
                     )
+                    self.assertEqual(ast.dump(old_methods[name].args), ast.dump(new_methods[name].args))
                     actual.add(name)
         self.assertEqual(expected, actual)
 
