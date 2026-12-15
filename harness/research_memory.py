@@ -1230,7 +1230,7 @@ class ResearchMemory:
         execution = self._execution_config(cfg)
         fp = digest({"scope": self.scope, "execution": execution})
         exp_id = cfg.get("experiment", {}).get("id")
-        runs = self.sync()
+        runs = self.sync(evaluate_decisions=False)
         entries = self.entries()
         records = [*entries, *runs]
         exact, neighbors, mechanism_matches = [], [], []
@@ -1268,7 +1268,9 @@ class ResearchMemory:
         insight_id = (cfg.get("research") or {}).get("insight_id")
         trace_state = None
         if insight_id:
-            trace_state = self.trace(insight_id)["state"]
+            trace_state = self._trace_state(self._insight(insight_id, entries), entries, runs)
+            trace_state["exp_count"] = len(trace_state["exp_ids"])
+            trace_state["exp_ids"] = trace_state["exp_ids"][-30:]
             if not trace_state["latest_plan_id"]:
                 raise ValueError("Linked insight needs plan_research_probe before implementation or execution")
         from harness.citation_audit import enforce_citation_admission
@@ -1278,6 +1280,9 @@ class ResearchMemory:
             raise ValueError("revisit_reason must be text")
         reason = reason.strip()
         novelty = novelty_review(execution, fp, entries, runs, insight_id, reason)
+        from harness.research_planning import review_history
+        if not for_execution:
+            novelty["prior_comparisons"] = review_history(self, entries, runs, insight_id)
         change = self._change_review(cfg, execution, runs, fp)
         execution_allowed = (not novelty["requires_revisit_reason"]
                              and change.get("intervention", {}).get("allowed", True)
@@ -1383,7 +1388,7 @@ class ResearchMemory:
             exp_id=exp_id, session_id=session_id, insight_id=insight_id,
             evidence_status="execution_observation_only")
 
-    def context(self, min_improvement=0.0, patience=3, *, read_only=True):
+    def context(self, min_improvement=0.0, patience=3, *, read_only=True, planning=False, parent_id=None):
         entries, runs = self.entries(), self.sync(evaluate_decisions=not read_only)
         decisions = [e for e in entries if e["kind"] == "decision"]
         checkpoints = [e for e in entries if e["kind"] == "checkpoint"]
@@ -1438,8 +1443,8 @@ class ResearchMemory:
             states = controller.read_snapshot() if read_only else controller.reconcile_results()
         paused = [state for state in states.values() if state["state"] == "paused_for_stagnation"]
         competition_task = is_competition_task(self.spec)
-        from harness.macro_research import compute_macro_hypothesis_map, retrospective_status
-        macro_map = compute_macro_hypothesis_map(self, runs)
+        from harness.macro_research import map_with_decisions, retrospective_status
+        macro_map, verified_decisions = map_with_decisions(self, runs)
         # Context is bounded independently of campaign length. Full evidence IDs
         # and comparison groups are available through get_macro_hypothesis_map.
         macro_map = {"map_digest": macro_map["map_digest"], "verified_run_count": macro_map["verified_run_count"],
@@ -1453,6 +1458,11 @@ class ResearchMemory:
             latest_macro_review = {"review_id": last["review_id"], "run_count_at_review": last["run_count_at_review"],
                 "highest_priority_untouched": {key: str(last["highest_priority_untouched"][key])[:180]
                     for key in ("family_id", "proposed_direction")}}
+        if planning:
+            from harness.research_planning import rank_frontier
+            lead = (latest_macro_review or {}).get("highest_priority_untouched", {}).get("family_id")
+            compact_frontier = rank_frontier(active, entries, verified_decisions,
+                                             macro_map["families"], lead, parent_id)
         return {"ledger_path": str(self.path), **progress, "entry_count": len(entries), "verified_run_count": len(runs),
             "macro_hypothesis_map": macro_map, "retrospective_status": retrospective,
             "latest_macro_review": latest_macro_review,

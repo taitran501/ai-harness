@@ -137,6 +137,27 @@ Use `ai-harness-agent --project-root .`:
    the thread; link a derived insight via `parent_insight_id`. Save enough context
    to resume without reconstructing the chat.
 
+### Plan from previous comparisons
+
+`suggest_next_interventions` ranks all open insights before applying the
+requested limit. The default HUD still shows only three. The last macro
+review's lead gets priority while its family has no verified results, followed
+by other untested families. Matching uses the declared `mechanism_id` or,
+when absent, only the same insight.
+
+Read `review_queue` before spending compute. It separates missing evidence,
+uninterpreted results, and execution problems from registered rejections.
+When all matching decisions rejected a mechanism on the proposed control,
+the mechanism moves to review. A different control or mixed evidence leaves
+it available. A registered plan also fixes the metric and partition.
+
+`review_hypothesis` returns up to three matching results in
+`novelty.prior_comparisons`. Check the control, metric, partition and receipt
+before interpreting the result. `declared_lesson` and `declared_revisit_when`
+are prior researcher notes. Their presence does not verify a causal claim.
+If the mechanism still merits testing, explain the new evidence or changed
+conditions in `research.revisit_reason` and register the comparison.
+
 ### Verify an intervention against its registered control
 
 For a single loss change, add `"intervention_paths": ["model.params.loss"]`

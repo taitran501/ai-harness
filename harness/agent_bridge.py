@@ -462,7 +462,7 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
         )
         frontier = self._research_memory().context(
             min_improvement=self._get_spec_min_improvement({}),
-            patience=3,
+            patience=3, planning=True, parent_id=ucb.get("parent_id"),
         )
         graveyard = self._extract_idea_graveyard()
         # Branches already tried (from the solution tree) so we can prefer
@@ -481,10 +481,22 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
             )
 
         suggestions: List[Dict[str, Any]] = []
+        review_queue = []
+        seen = set()
         # 1) Active frontier insights that are not yet decided are the strongest
         #    signal: they are hypotheses the scientist already recorded and that
         #    still need a probe or experiment.
         for state in frontier.get("research_frontier", []):
+            planning = state.get("planning") or {}
+            if state.get("status") in {"needs_evidence_review", "needs_interpretation", "needs_diagnosis"}:
+                review_queue.append({"insight_id": state["insight_id"], "status": state["status"],
+                                     "required_step": state["required_step"]})
+                continue
+            if planning.get("priority") == "review_rejection":
+                review_queue.append({"insight_id": state["insight_id"], "status": "review_rejection",
+                    "planning": planning,
+                    "required_step": "Check the prior comparison in review_hypothesis and explain what changed."})
+                continue
             title = str(state.get("title", "")).strip()
             next_action = str(state.get("next_action", "")).strip()
             required_step = str(state.get("required_step", "")).strip()
@@ -496,11 +508,16 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
                 continue
             if self._in_graveyard(hyp, graveyard):
                 continue
+            key = (planning.get("mechanism_id") or state.get("insight_id"), planning.get("control_id"))
+            if key in seen:
+                continue
+            seen.add(key)
             suggestions.append({
                 "source": "research_frontier",
+                "planning": planning,
                 "insight_id": state.get("insight_id"),
                 "branch": "probe" if state.get("status") in {"needs_probe_plan", "ready_for_probe"} else "feat",
-                "parent_id": parent_id,
+                "parent_id": planning.get("control_id") or parent_id,
                 "hypothesis": hyp,
                 "rationale": mechanism or required_step or f"Frontier insight '{title}' is {state.get('status')}.",
                 "status": state.get("status"),
@@ -550,9 +567,9 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
             "parent_id": parent_id,
             "current_bottlenecks": list(bottlenecks)[:5],
             "suggestions": suggestions,
-            "note": "Suggested hypotheses are unrun and declared; each still requires "
-                    "grounding + a smoke probe before full validation. Verify and record "
-                    "'verified_via' when you act on one.",
+            "review_queue": review_queue[:5], "review_count": len(review_queue),
+            "note": "Review pending evidence first. Suggestions are hypotheses. Check novelty and "
+                    "grounding and run a smoke probe before full validation.",
         }
 
     @staticmethod

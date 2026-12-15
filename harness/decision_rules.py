@@ -314,8 +314,8 @@ def _matching_comparison_slot(project, registration, run):
     return dict(family_id=family_id, index=slot["index"], max_comparisons=family["max_comparisons"])
 
 
-def verified_gain_evidence(project, evaluation_id, *, task_spec=None, plugin=None):
-    """Read an indexed positive decision and recheck both live runs without writing new receipts."""
+def verified_comparison_evidence(project, evaluation_id, *, task_spec=None, plugin=None):
+    """Recheck an indexed, preregistered comparison without writing new receipts."""
     from harness.task_spec import load_active_task_spec
 
     project = _project(project)
@@ -326,13 +326,9 @@ def verified_gain_evidence(project, evaluation_id, *, task_spec=None, plugin=Non
     if evaluation_id not in index["evaluations"].values():
         raise ValueError("Evaluation is not indexed in this workspace")
     receipt = read_decision_evaluation(directory / f"{evaluation_id}.json")
-    interval = receipt.get("uncertainty") or {}
-    if (receipt["outcome"] != "supported" or not receipt["preregistered"]
-            or receipt["candidate"]["id"] == receipt["control"]["id"]
-            or any(receipt["checks"][key] != "pass" for key in ("identity", "metric_gain", "uncertainty"))
-            or (receipt["gain"] or 0) <= 0 or (interval.get("lower_bound") or 0) <= 0
-            or interval.get("units", 0) < 2 or interval.get("invalid_resamples")):
-        raise ValueError("A supported preregistered gain is required")
+    if (not receipt["preregistered"] or receipt["checks"]["identity"] != "pass"
+            or receipt["candidate"]["id"] == receipt["control"]["id"]):
+        raise ValueError("A preregistered paired comparison is required")
     spec = task_spec or load_active_task_spec(project.task_config_path)
     registration = load_registration(project, receipt["rule_id"])
     if (registration["rule_sha256"] != receipt["rule_sha256"]
@@ -346,12 +342,25 @@ def verified_gain_evidence(project, evaluation_id, *, task_spec=None, plugin=Non
     for role in ("candidate", "control"):
         run = resolve_evidence(receipt[role], project=project, task_spec=spec, plugin=plugin)
         if (run["evidence_sha256"] != receipt["evidence_sha256"][role]
+                or run["identity"]["truth_sha256"] != receipt["evidence_sha256"]["truth"]
                 or digest(run["identity"]) != receipt["comparison_identity_sha256"]):
             raise ValueError(f"Evaluation no longer matches the {role} run")
         runs[role] = run
     slot = _matching_comparison_slot(project, registration, runs["candidate"])
     if not slot or slot != receipt["comparison_slot"]:
         raise ValueError("Evaluation no longer matches the preregistered comparison slot")
+    return receipt, runs
+
+
+def verified_gain_evidence(project, evaluation_id, *, task_spec=None, plugin=None):
+    """Require a supported gain in addition to the live paired comparison."""
+    receipt, runs = verified_comparison_evidence(project, evaluation_id, task_spec=task_spec, plugin=plugin)
+    interval = receipt.get("uncertainty") or {}
+    if (receipt["outcome"] != "supported"
+            or any(receipt["checks"][key] != "pass" for key in ("metric_gain", "uncertainty"))
+            or (receipt["gain"] or 0) <= 0 or (interval.get("lower_bound") or 0) <= 0
+            or interval.get("units", 0) < 2 or interval.get("invalid_resamples")):
+        raise ValueError("A supported preregistered gain is required")
     return receipt, runs
 
 
