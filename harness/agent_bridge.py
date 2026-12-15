@@ -238,6 +238,11 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
         reason = params.get("revisit_reason") or cfg.get("research", {}).get("revisit_reason", "")
         review = self._research_memory().review(cfg, reason, for_execution=for_execution)
         if not review["allowed"]:
+            if not review["exact_config_matches"] and review["novelty"]["requires_revisit_reason"]:
+                signal = review["novelty"]
+                raise ValueError(f"RESEARCH_REVISIT_REQUIRED: {signal['kind']} against "
+                                 f"{signal['verified_run_ids']}. Explain the comparison in research.revisit_reason "
+                                 "before full validation.")
             raise ValueError("Repeated declared execution config; use search_research_memory and "
                              "provide revisit_reason for an intentional repeat. Matches: " +
                              json.dumps(review["exact_config_matches"]))

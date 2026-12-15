@@ -127,6 +127,7 @@ class ResearchActionsMixin:
                 title=title,
                 observation=observation,
                 mechanism=mechanism,
+                mechanism_id=params.get("mechanism_id"),
                 next_action=next_action,
                 evidence=evidence,
                 parent_insight_id=params.get("parent_insight_id"),

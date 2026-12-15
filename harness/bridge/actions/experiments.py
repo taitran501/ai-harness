@@ -667,6 +667,7 @@ class ExperimentsActionsMixin:
         )
         exp_id = raw_cfg.get("experiment", {}).get("id", Path(cfg_path).stem)
         review = self._review_research_config(raw_cfg, params, for_execution=True)
+        review_details = {key: review[key] for key in ("novelty", "change_review") if key in review}
         # Advisory (never blocks): same model family as earlier work.
         mechanism_warnings = [
             f"{m.get('exp_id')} ({m.get('outcome') or m.get('evidence_status')}: "
@@ -707,6 +708,7 @@ class ExperimentsActionsMixin:
                     "status": job.status,
                     "provider_status": job.provider_status,
                     "exp_id": exp_id,
+                    **review_details,
                 },
                 elapsed_seconds=round(time.time() - t0, 3),
             )
@@ -768,6 +770,7 @@ class ExperimentsActionsMixin:
                 data={
                     "returncode": retcode,
                     "tail": out_text[-600:],
+                    **review_details,
                     **({"mechanism_warnings": mechanism_warnings} if mechanism_warnings else {}),
                 },
                 elapsed_seconds=elapsed,
@@ -860,6 +863,7 @@ class ExperimentsActionsMixin:
                 "backend": backend,
                 "scores": detail_scores,
                 "incumbent_utility_gain": incumbent_gain,
+                **review_details,
                 **({"mechanism_warnings": mechanism_warnings} if mechanism_warnings else {}),
             },
             elapsed_seconds=elapsed,
