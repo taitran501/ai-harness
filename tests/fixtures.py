@@ -108,14 +108,14 @@ def copy_repo_configs(dest_root: Path) -> Path:
     return dest
 
 
-def workspace_with_verified_pair(prefix="aih-policy-"):
+def workspace_with_verified_pair(prefix="aih-policy-", *, primary_metric="accuracy"):
     """Disposable sealed classification evidence for research/dispatch invariants."""
     import pandas as pd
     from harness.decision_rules import ResearchPolicy
     from harness.io_utils import atomic_write_json
-    doc = task_document()
+    doc = task_document(primary_metric=primary_metric)
     doc["task"]["subtasks"] = [{"id": "label", "column": "label", "task_type": "binary_classification",
-                              "classes": [0, 1], "primary_metric": "accuracy", "direction": "maximize"}]
+                              "classes": [0, 1], "primary_metric": primary_metric, "direction": "maximize"}]
     doc["task"]["submission_spec"] = {"required_columns": ["id", "label"]}
     root, config = make_workspace(prefix=prefix, task=doc,
         train_csv="id,text,label\n" + "".join(f"{i},text {i},{i % 2}\n" for i in range(40)))
