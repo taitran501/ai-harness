@@ -58,6 +58,59 @@ class ValidationScopeTests(unittest.TestCase):
         self.assertFalse(scope_record(parts, [0, 1], [1, 2], [0, 1])["complete"])
         self.assertTrue(scope_record(parts, [1, 0], [3, 2, 1], [1, 0])["complete"])
 
+    def test_confirmation_requires_holdout_with_real_runner_artifacts(self):
+        from harness.decision_rules import (EvidenceNotComparable, ResearchPolicy, policy_directory,
+                                            register_decision_rule, verified_gain_evidence)
+        from harness.io_utils import atomic_write_json
+        from harness.runner import UniversalRunner
+        from tests.fixtures import make_workspace, research_config, rule_document, text_task_document
+
+        rows = pd.DataFrame(dict(id=range(40), text=["yes word", "no word", "no word", "no word"] * 10,
+                                 target=[1, 0, 0, 0] * 10, fold=[0] * 20 + [1] * 20))
+        for strategy in ("kfold", "holdout"):
+            with self.subTest(strategy=strategy), tempfile.TemporaryDirectory() as tmp:
+                doc = text_task_document()
+                doc["task"]["primary_metric"] = doc["task"]["subtasks"][0]["primary_metric"] = "accuracy"
+                doc["task"]["validation"].update(strategy=strategy, partition="confirmation")
+                doc["task"]["data"]["dev_path"] = "dataset/dev.csv"
+                root, _ = make_workspace(task=doc, root_path=tmp, train_csv=rows.to_csv(index=False))
+                dev = rows.drop(columns="fold").assign(id=rows.id + 100)
+                dev.to_csv(root / "dataset/dev.csv", index=False)
+                policy = ResearchPolicy(minimum_effect=dict(value=.05, scale="absolute"), max_comparisons=1,
+                                        bootstrap_resamples=1000, require_confirmation_for_adaptive_search=True)
+                atomic_write_json(root / ".ai-harness/policies/research_policy.json", policy.to_dict())
+
+                def run(exp, penalty, rule_id=None):
+                    cfg = research_config(exp, penalty)
+                    cfg["model"]["params"]["class_weight"] = None
+                    cfg["validation"] = {"partition": "confirmation"}
+                    if rule_id:
+                        cfg["research"] = {"decision_rule_id": rule_id, "probe_plan_id": "probe-fixture"}
+                    for smoke in (True, False):
+                        args = SimpleNamespace(project_root=str(root), task_config=None, fold=0 if smoke else None,
+                                               debug=smoke, probe_samples=None)
+                        runner = UniversalRunner(cfg, f"{exp}.yaml", args)
+                        runner.run()
+                    return runner
+
+                control = run("control", .00001)
+                rule = rule_document()
+                rule["control"]["partition"] = rule["evidence_requirements"]["partition"] = "confirmation"
+                rule["uncertainty"]["stratify_column"] = "target"
+                options = dict(project=control.project, task_spec=control.task_spec)
+                if strategy == "kfold":
+                    with self.assertRaisesRegex(EvidenceNotComparable, "CONFIRMATION_HOLDOUT_REQUIRED"):
+                        register_decision_rule(rule, **options)
+                    continue
+                registration = register_decision_rule(rule, **options)
+                candidate = run("candidate", 1.0, registration["rule_id"])
+                directory = policy_directory(candidate.project)
+                receipt_path = next(directory.glob("evaluation-*.json"))
+                result, evidence = verified_gain_evidence(candidate.project, receipt_path.stem)
+                self.assertTrue(result["independent_confirmation"])
+                self.assertEqual(result["outcome"], "supported")
+                self.assertEqual(set(evidence["candidate"]["truth"].id), set(dev.id))
+
     def run_workspace(self, tmp, folds=None):
         from harness.runner import UniversalRunner
         from tests.fixtures import make_workspace

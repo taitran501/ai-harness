@@ -55,8 +55,9 @@ class RunDataMixin:
                 p = Path(train_path_override)
                 if not p.is_absolute():
                     p = self.project_root / p
-                if p.is_file():
-                    frame = load_dataframe_file(p)
+                if not p.is_file():
+                    raise FileNotFoundError(f"Declared training file does not exist: {p}")
+                frame = load_dataframe_file(p)
             if frame is None:
                 frame = self.task_spec.load_dataset_split(
                     "train", project_root=self.project_root
@@ -77,7 +78,7 @@ class RunDataMixin:
             or self.task_spec.validation.split_file
             or self.task_spec.data_config.get("split_path")
         )
-        if split_value and "fold" not in frame:
+        if split_value:
             path = self.project_root / split_value
             if not path.is_file():
                 raise FileNotFoundError(f"Split file does not exist: {path}")
@@ -115,6 +116,10 @@ class RunDataMixin:
             if actual_fold_col != "fold":
                 split_df = split_df.rename(columns={actual_fold_col: "fold"})
 
+            embedded_folds = None
+            if "fold" in frame:
+                embedded_folds = frame["fold"].reset_index(drop=True)
+                frame = frame.drop(columns="fold")
             frame = frame.merge(
                 split_df[[id_col, "fold"]], on=id_col, how="left", validate="one_to_one"
             )
@@ -126,6 +131,10 @@ class RunDataMixin:
                     f"Split file does not cover {missing_cnt}/{len(frame)} training IDs. "
                     f"Sample uncovered IDs: {sample_missing}"
                 )
+            if embedded_folds is not None and (
+                embedded_folds.isna().any() or not embedded_folds.eq(frame["fold"]).all()
+            ):
+                raise ValueError("Embedded fold assignments disagree with the declared split file")
         return frame
 
     def _resolve_validation_splits(self, df, strategy):
@@ -154,7 +163,7 @@ class RunDataMixin:
                         else (
                             SplitMode.KFOLD
                             if all(
-                                s.task_type == "regression"
+                                s.task_type in {"regression", "speech_recognition", "text_generation"}
                                 for s in self.task_spec.subtasks.values()
                             )
                             else SplitMode.STRATIFIED_KFOLD

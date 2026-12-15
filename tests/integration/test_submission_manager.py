@@ -492,6 +492,9 @@ class SubmissionAuditTests(unittest.TestCase):
     def setUp(self):
         self.root, _ = workspace_with_verified_pair()
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        state = CompetitionStateMachine(self.root)
+        state.state["gates"].update(baseline_locked=True, baseline_exp_id="control")
+        state.save()
         self.gate = SubmissionGate(self.root)
         self.client = _FakeSubmitClient()
         self.tracker = KaggleLeaderboardTracker(client=self.client, sleep_fn=lambda _: None)
@@ -508,6 +511,19 @@ class SubmissionAuditTests(unittest.TestCase):
         self.assertEqual([e['event'] for e in events], ['prepared', 'sending', 'submitted'])
         self.assertEqual(result['ref'], 1001)
         self.assertEqual(events[-1]['payload_sha256'], _sha256(self.sub.read_bytes()))
+
+    def test_initial_dispatch_requires_locked_baseline(self):
+        path = self.gate.project.artifacts_dir / "competition_state.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        for locked, baseline in ((True, None), (False, "control"), (True, "different")):
+            state["gates"].update(baseline_locked=locked, baseline_exp_id=baseline)
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaisesRegex(SubmissionGateError, "BASELINE_REQUIRED|PROMOTION_EVIDENCE_REQUIRED"):
+                self.send()
+        path.unlink()
+        with self.assertRaisesRegex(SubmissionGateError, "BASELINE_REQUIRED"):
+            self.send()
+        self.assertEqual(self.client.calls, [])
 
     def test_identical_resubmission_is_blocked_before_provider_call(self):
         self.send()
@@ -1549,6 +1565,24 @@ class SubmissionGateTests(unittest.TestCase):
         self.assertFalse((self.root / ".ai-harness/submission_events.jsonl").exists())
         schema = json.loads((SOURCE_ROOT / "harness/schemas/submission_gate_receipt.v2.schema.json").read_text())
         Draft202012Validator(schema).validate(result["receipt"])
+
+    def test_preflight_rechecks_incumbent_even_for_initial_dispatch(self):
+        incumbent = self.root / "incumbent.csv"
+        shutil.copyfile(self.payload, incumbent)
+        receipt = run_candidate_preflight(self.root, self.payload, incumbent, source_exp_id="control")
+        incumbent.write_text("id,label\n40,1\n", encoding="utf-8")
+        with self.assertRaisesRegex(SubmissionGateError, "PREFLIGHT_INCUMBENT_MISMATCH"):
+            self.authorize(preflight_id=receipt["preflight_id"], dry_run=True)
+
+    def test_filename_alone_cannot_certify_test_predictions(self):
+        from harness.decision_rules import resolve_evidence
+        def untagged(*args, **kwargs):
+            evidence = resolve_evidence(*args, **kwargs)
+            evidence["manifest"].pop("prediction_splits", None)
+            return evidence
+        with mock.patch("harness.submission_gate.resolve_evidence", side_effect=untagged):
+            with self.assertRaisesRegex(SubmissionGateError, "TEST_EVIDENCE_REQUIRED"):
+                self.authorize(dry_run=True)
 
     def test_missing_approval_blocks_and_does_not_reserve(self):
         with self.assertRaisesRegex(SubmissionGateError, "DISPATCH_APPROVAL_REQUIRED"):

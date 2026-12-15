@@ -802,11 +802,14 @@ def _run_preflight(args) -> int:
         print(f"Preflight ID:    {receipt['preflight_id']}")
         print(f"Candidate:       {receipt['candidate']['path']}")
         print(f"Incumbent:       {receipt['incumbent']['path']}")
-        print(f"Spearman rho:    {sim.get('spearman_rho', 0.0):.6f}")
-        print(f"Pearson r:       {sim.get('pearson_r', 0.0):.6f}")
-        print(f"Rank swap ratio: {sim.get('rank_swap_ratio', 0.0):.4%}")
-        print(f"Mean abs delta:  {sim.get('mean_abs_delta', 0.0):.6f}")
-        print(f"Max abs delta:   {sim.get('max_abs_delta', 0.0):.6f}")
+        if sim.get("method") == "exact_disagreement":
+            print(f"Text disagreement: {sim['disagreement']:.4%}")
+        else:
+            print(f"Spearman rho:    {sim['spearman_rho']:.6f}")
+            print(f"Pearson r:       {sim['pearson_r']:.6f}")
+            print(f"Rank swap ratio: {sim['rank_swap_ratio']:.4%}")
+            print(f"Mean abs delta:  {sim['mean_abs_delta']:.6f}")
+            print(f"Max abs delta:   {sim['max_abs_delta']:.6f}")
         print(f"Verdict:         {receipt['verdict']}")
         print(f"Classification:  {receipt['classification']}")
         if receipt.get("delusion_warning"):

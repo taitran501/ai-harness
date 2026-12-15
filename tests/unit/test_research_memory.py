@@ -208,6 +208,42 @@ class ResearchInvariantTests(unittest.TestCase):
             task_spec=self.spec, registration=registration)
         self.assertEqual(result["evaluation_id"], repeated["evaluation_id"])
 
+    def test_gain_requires_current_candidate_and_matching_evidence(self):
+        result, _ = self.evaluate()
+        make_submission_evidence(self.root, "unrelated", labels=[0] * 40)
+        def record(ids):
+            return self.memory.record_insight(title="Test", observation="Measured gain", mechanism="single change",
+                next_action="review", empirical_status="demonstrated_gain", evidence=ids,
+                decision_evaluation_id=result["evaluation_id"])
+
+        valid = record(["candidate", "control"])
+        self.assertEqual(valid["empirical_status"], "demonstrated_gain")
+        for ids in (["unrelated"], ["control"], ["unrelated", "candidate"], []):
+            invalid = record(ids)
+            self.assertEqual(invalid["empirical_status"], "hypothesis")
+            self.assertEqual(invalid["citation_admission"]["admission"], "blocked")
+        audit = {entry["id"]: entry for entry in self.memory.audit_research_memory()["entries"]}
+        self.assertEqual(audit[valid["id"]]["classification"], "verified")
+        self.assertTrue(all(e["classification"] != "verified" for key, e in audit.items() if key != valid["id"]))
+        families = self.project.artifacts_dir / "policy_evidence/comparison_families.json"
+        data = json.loads(families.read_text(encoding="utf-8"))
+        for family in data["families"].values():
+            family["slots"].clear()
+        families.write_text(json.dumps(data), encoding="utf-8")
+        self.assertFalse(self.memory._gain_is_bound(result["evaluation_id"], ["candidate"]))
+
+    def test_mismatched_insight_cannot_consume_comparison_slot(self):
+        insight = self.memory.record_insight(title="t", observation="o", mechanism="m", next_action="n")
+        plan = self.memory.plan_probe(insight_id=insight["id"], control="control", intervention="one change",
+            expected_observation="gain", alternative_explanation="noise", decision_rule=rule_document(),
+            budget="one run", stop_rule="one run")
+        cfg = dict(experiment=dict(id="candidate"), research=dict(decision_rule_id=plan["rule_id"],
+                   probe_plan_id=plan["id"], insight_id="wrong"))
+        with self.assertRaisesRegex(ValueError, "insight_id"):
+            reserve_comparison_slot(self.project, self.spec, cfg)
+        cfg["research"]["insight_id"] = insight["id"]
+        self.assertEqual(reserve_comparison_slot(self.project, self.spec, cfg)["index"], 1)
+
     def test_retrospective_improvement_cannot_claim_support(self):
         result, _ = self.evaluate(register=False)
         self.assertEqual(result["outcome"], "inconclusive")

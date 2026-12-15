@@ -127,7 +127,7 @@ def workspace_with_verified_pair(prefix="aih-policy-"):
     return root, config
 
 
-def make_submission_evidence(root, exp_id, *, labels=None, cfg=None):
+def make_submission_evidence(root, exp_id, *, labels=None, test_labels=None, cfg=None):
     """Seal genuine plugin-recomputed synthetic OOF and test predictions."""
     import pandas as pd
     from harness.artifacts import contract_identity, digest, seal_file_map, sha256
@@ -147,13 +147,14 @@ def make_submission_evidence(root, exp_id, *, labels=None, cfg=None):
     (run_dir / "run_config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     frame.to_csv(run_dir / "oof_predictions.csv", index=False)
     truth.to_csv(run_dir / "evaluation_truth.csv", index=False)
-    test_frame = pd.DataFrame({"id": range(40, 80), "pred_label": labels})
+    test_frame = pd.DataFrame({"id": range(40, 80), "pred_label": labels if test_labels is None else test_labels})
     test_frame.to_csv(run_dir / "test_predictions.csv", index=False)
     metrics = plugin.evaluate_predictions(context, truth, {"pred_label": labels})
     metrics.update(experiment_id=exp_id, selection_variant="fixture")
     (run_dir / "metrics.json").write_text(__import__("json").dumps(metrics), encoding="utf-8")
     manifest = dict(schema_version=2, provenance_version=1, provenance="local_run",
         status="COMPLETED", run_kind="full", run_id=exp_id, exp_id=exp_id,
+        prediction_splits={"test_predictions.csv": "test"},
         **contract_identity(spec, plugin), data_sha256=digest(truth.to_dict("list")), split_sha256=digest("fixture-split"),
         resolved_config_sha256=sha256(run_dir / "run_config.yaml"), files=seal_file_map(run_dir))
     (run_dir / "artifact_manifest.json").write_text(__import__("json").dumps(manifest), encoding="utf-8")

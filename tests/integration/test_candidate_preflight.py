@@ -144,6 +144,11 @@ class TestCandidatePreflight(unittest.TestCase):
         )
         self.assertEqual(observation.status, "SUCCESS")
 
+        shutil.copyfile(cand_file, inc_file)
+        stale = validate_candidate_pitch(self.root, receipt["preflight_id"])
+        self.assertFalse(stale["allowed"])
+        self.assertTrue(any("Incumbent" in error for error in stale["errors"]))
+
     def test_cli_preflight_command(self):
         from harness.cli import main
         import io, contextlib
@@ -214,7 +219,7 @@ class TestCandidatePreflight(unittest.TestCase):
         registration = register_decision_rule(rule_document(), project=project, task_spec=spec)
         cfg["research"]["decision_rule_id"] = registration["rule_id"]
         reserve_comparison_slot(project, spec, cfg)
-        make_submission_evidence(root, candidate_exp_id, cfg=cfg)
+        folder = make_submission_evidence(root, candidate_exp_id, test_labels=[0] * 40, cfg=cfg)
         evaluation = evaluate_decision_rule(
             registration["rule"],
             {"kind": "full_run", "id": candidate_exp_id, "partition": "oof"},
@@ -247,7 +252,7 @@ class TestCandidatePreflight(unittest.TestCase):
         )
         self.assertFalse(wrong_pair["allowed"])
 
-        allowed = validate_candidate_pitch(
+        unrelated = validate_candidate_pitch(
             root,
             preflight["preflight_id"],
             candidate_path=candidate,
@@ -255,8 +260,31 @@ class TestCandidatePreflight(unittest.TestCase):
             incumbent_exp_id="control",
             paired_oof_evaluation_id=evaluation["evaluation_id"],
         )
+        self.assertFalse(unrelated["allowed"])
+        self.assertTrue(any("Preflight files" in warning for warning in unrelated["warnings"]))
+
+        sealed = run_candidate_preflight(root, folder / "test_predictions.csv",
+                                         project.artifacts_dir / "control/test_predictions.csv")
+        self.assertEqual(sealed["verdict"], "FLAGGED_NEAR_DUPLICATE")
+        allowed = validate_candidate_pitch(
+            root, sealed["preflight_id"], candidate_exp_id=candidate_exp_id,
+            incumbent_exp_id="control", paired_oof_evaluation_id=evaluation["evaluation_id"],
+        )
         self.assertTrue(allowed["allowed"])
         self.assertEqual(allowed["citation_bundle"]["paired_oof_evaluation_id"], evaluation["evaluation_id"])
+
+        # The task plugin renames pred_label to label when packaging the CSV.
+        for path in (candidate, incumbent):
+            pd.DataFrame({"id": range(40, 80), "label": [0] * 40}).to_csv(path, index=False)
+        formatted = run_candidate_preflight(root, candidate, incumbent)
+        def pitch(receipt):
+            return validate_candidate_pitch(root, receipt["preflight_id"], candidate_exp_id=candidate_exp_id,
+                incumbent_exp_id="control", paired_oof_evaluation_id=evaluation["evaluation_id"])
+        self.assertTrue(pitch(formatted)["allowed"])
+        # The same ID set and number of rows cannot substitute for the sealed values.
+        for path in (candidate, incumbent):
+            pd.DataFrame({"id": range(40, 80), "label": [1] * 40}).to_csv(path, index=False)
+        self.assertFalse(pitch(run_candidate_preflight(root, candidate, incumbent))["allowed"])
 
     def test_preflight_missing_candidate_raises(self):
         with self.assertRaises(ValueError):
