@@ -98,6 +98,58 @@ class ResearchContinuity(unittest.TestCase):
         self.assertTrue(self.memory.review(config("old"), for_execution=True)["allowed"])
         self.assertTrue(self.memory.review(config("old"), "Replication")["allowed"])
 
+    def test_change_review_identifies_parameter_changes_and_exact_repeats(self):
+        self.full("first", .8)
+        tuned = self.memory.review(config("variant", 2))
+        self.assertTrue(tuned["allowed"])
+        self.assertEqual(tuned["change_review"], {
+            "source": "latest_same_family", "status": "compared", "reference_exp_id": "first",
+            "kind": "model_params_only", "axes": ["model"], "changed_paths": ["model.params.C"],
+            "changed_count": 1})
+        self.full("second", .9, c=2)
+        repeated = config("renamed", 1.0)
+        repeated["experiment"]["hypothesis"] = "Another narrative"
+        review = self.memory.review(repeated)
+        self.assertFalse(review["allowed"])
+        self.assertEqual(review["change_review"]["kind"], "same_config")
+        self.assertEqual(review["change_review"]["reference_exp_id"], "first")
+
+    def test_change_review_is_bounded_and_does_not_expose_values(self):
+        self.full("first", .8)
+        cfg = config("other")
+        cfg["experiment"]["parent_id"] = "first"
+        cfg["model"]["name"] = "different"
+        cfg["data"].update({f"key{i}": "sensitive-value" for i in range(20)})
+        result = self.memory.review(cfg)
+        self.assertTrue(result["allowed"])
+        diff = result["change_review"]
+        self.assertEqual(diff["kind"], "multiple_axes")
+        self.assertEqual(diff["axes"], ["data", "model"])
+        self.assertEqual(diff["changed_count"], 21)
+        self.assertEqual(len(diff["changed_paths"]), 12)
+        self.assertNotIn("sensitive-value", json.dumps(diff))
+
+    def test_change_review_never_substitutes_an_invalid_parent(self):
+        self.full("other", .8)
+        folder = self.full("requested", .9, c=2)
+        cfg = config("new")
+        cfg["experiment"]["parent_id"] = "requested"
+        self.assertEqual(self.memory.review(cfg)["change_review"]["reference_exp_id"], "requested")
+        (folder / "metrics.json").write_text("{}")
+        self.assertEqual(self.memory.review(cfg)["change_review"], {"source": "parent", "status": "unavailable"})
+        cfg["research"] = {"decision_rule_id": "rule-missing"}
+        self.assertEqual(self.memory.review(cfg)["change_review"],
+                         {"source": "registered_control", "status": "unavailable"})
+
+    def test_change_review_uses_resolved_seed(self):
+        self.full("first", .8)
+        cfg = config("other")
+        cfg["runtime"] = {"seed": 43}
+        with mock.patch.object(self.spec, "resolve_seed", side_effect=lambda seed: seed):
+            self.assertEqual(self.memory.review(cfg)["change_review"]["kind"], "seed_only")
+        with mock.patch.object(self.spec, "resolve_seed", return_value=42):
+            self.assertEqual(self.memory.review(cfg)["change_review"]["kind"], "same_config")
+
     def test_resolved_runtime_metadata_does_not_hide_completed_repeat(self):
         folder = self.full("old", .8)
         cfg = config("old")
@@ -548,6 +600,17 @@ class RetrospectiveGateTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.project = HarnessProject.discover(self.root)
         self.memory = load_memory(self.project)
+
+    def test_change_review_prioritizes_registered_control_and_manifest(self):
+        registration = register_decision_rule(rule_document(), project=self.project, task_spec=self.memory.spec)
+        cfg, _ = self.cfg(decision_rule_id=registration["rule_id"])
+        cfg["experiment"]["parent_id"] = "candidate"
+        diff = self.memory.review(cfg)["change_review"]
+        self.assertEqual(diff["source"], "registered_control")
+        self.assertEqual(diff["reference_exp_id"], "control")
+        with mock.patch("harness.decision_rules.load_registration",
+                        return_value={**registration, "control_evidence_sha256": "stale"}):
+            self.assertEqual(self.memory.review(cfg)["change_review"]["status"], "unavailable")
 
     def add_runs(self, count=4):
         for i in range(count):

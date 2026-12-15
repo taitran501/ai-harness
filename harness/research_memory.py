@@ -776,6 +776,10 @@ class ResearchMemory:
         This is NOT a data identity or a semantic-equivalence guarantee. An explicit
         revisit reason permits replication, changed data, or changed implementation.
         """
+        return digest({"scope": self.scope, "execution": self._execution_config(cfg)})
+
+    def _execution_config(self, cfg):
+        """Share the exact fingerprint normalization with the advisory diff."""
         base_path = self.root / "configs" / "base.yaml"
         if not base_path.is_file():
             base_path = Path(__file__).parent / "defaults" / "base.yaml"
@@ -809,7 +813,7 @@ class ResearchMemory:
             if isinstance(value, float) and value.is_integer():
                 return int(value)
             return value
-        return digest({"scope": self.scope, "execution": normalize(resolved)})
+        return normalize(resolved)
 
     @staticmethod
     def _narrative(cfg):
@@ -1169,10 +1173,96 @@ class ResearchMemory:
                 return value.strip().lower()
         return ""
 
+    def _change_review(self, cfg, execution, runs, fp):
+        """Compare declared settings against one verified reference, without inferring novelty."""
+        rule_id = (cfg.get("research") or {}).get("decision_rule_id")
+        parent = cfg.get("experiment", {}).get("parent_id")
+        expected = None
+        if rule_id:
+            from harness.decision_rules import load_registration
+            source = "registered_control"
+            try:
+                registration = load_registration(self.root, rule_id)
+                control = registration["rule"]["control"]
+                expected = registration["control_evidence_sha256"]
+                if control["kind"] != "full_run" or not expected:
+                    raise ValueError("Missing full-run control")
+                parent = control["id"]
+            except (KeyError, TypeError, ValueError, OSError):
+                return {"source": source, "status": "unavailable"}
+        elif parent:
+            source = "parent"
+        else:
+            # History is chronological. Prefer an exact repeat to a more recent neighbor.
+            family = self._mechanism_key(execution.get("model"))
+            match = next((r for r in reversed(runs) if r["fingerprint"] == fp), None)
+            source = "exact_match"
+            if not match and family:
+                source = "latest_same_family"
+                match = next((r for r in reversed(runs)
+                              if self._mechanism_key(r["model"]) == family), None)
+            if not match:
+                return {"source": None, "status": "unavailable"}
+            parent = match["exp_id"]
+
+        reference = next((r for r in runs if r["exp_id"] == parent), None)
+        if not reference or (expected and reference["evidence_sha256"] != expected):
+            return {"source": source, "status": "unavailable"}
+        path = Path(reference["path"]) / "run_config.yaml"
+        try:
+            previous = self._execution_config(yaml.safe_load(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError, yaml.YAMLError):
+            return {"source": source, "status": "unavailable"}
+        if digest({"scope": self.scope, "execution": previous}) != reference["fingerprint"]:
+            return {"source": source, "status": "unavailable"}
+        return {"source": source, "status": "compared", "reference_exp_id": parent,
+                **self._execution_diff(previous, execution)}
+
+    @staticmethod
+    def _execution_diff(previous, execution):
+        changed = []
+
+        def compare(before, after, path=()):
+            if isinstance(before, dict) and isinstance(after, dict):
+                for key in sorted(before.keys() | after.keys(), key=str):
+                    child = (*path, str(key))
+                    if key in before and key in after:
+                        compare(before[key], after[key], child)
+                    else:
+                        changed.append(child)
+            elif digest(before) != digest(after):
+                changed.append(path)
+
+        compare(previous, execution)
+
+        def axis(path):
+            if path == ("runtime", "seed"):
+                return "seed"
+            if path == ("runtime", "n_splits"):
+                return "validation"
+            return path[0]
+
+        axes = sorted({axis(p) for p in changed})
+        if not changed:
+            kind = "same_config"
+        elif axes == ["seed"]:
+            kind = "seed_only"
+        elif all(p[:2] == ("model", "params") for p in changed):
+            kind = "model_params_only"
+        elif len(axes) > 1:
+            kind = "multiple_axes"
+        else:
+            kind = "single_axis"
+        return {"kind": kind, "axes": [a[:60] for a in axes[:8]],
+                "changed_paths": [".".join(p)[:120] for p in changed[:12]],
+                "changed_count": len(changed)}
+
     def review(self, cfg, revisit_reason="", for_execution=False):
-        fp = self.fingerprint(cfg)
+        execution = self._execution_config(cfg)
+        fp = digest({"scope": self.scope, "execution": execution})
         exp_id = cfg.get("experiment", {}).get("id")
-        records = [*self.entries(), *self.sync()]
+        runs = self.sync()
+        records = [*self.entries(), *runs]
         exact, neighbors, mechanism_matches = [], [], []
         model = cfg.get("model", {})
         mechanism_key = self._mechanism_key(model)
@@ -1214,12 +1304,15 @@ class ResearchMemory:
         from harness.citation_audit import enforce_citation_admission
         citation_admission = enforce_citation_admission(self.root, cfg, action="research_config_review")
         return {"fingerprint": fp, "exact_config_matches": exact[:8], "research_trace": trace_state,
+                "change_review": self._change_review(cfg, execution, runs, fp),
                 "related_approaches": neighbors[:8], "mechanism_matches": mechanism_matches[:5],
                 "citation_admission": citation_admission,
                 "revisit_reason": str(revisit_reason).strip(),
                 "allowed": not exact or bool(str(revisit_reason).strip()),
                 "interpretation": "Exact means same declared execution config; related is lexical advisory only; "
                     "mechanism_matches lists earlier work on the same model family (advisory). "
+                    "change_review describes config keys only. For multiple axes explain confounders "
+                    "and plan ablations. Seed or parameter changes alone do not establish novelty. "
                     "Explain changed mechanism or provide revisit_reason for replication/data/code changes."}
 
     def propose(self, cfg, revisit_reason="", session_id=None):

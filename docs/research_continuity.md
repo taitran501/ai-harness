@@ -101,6 +101,14 @@ Use `ai-harness-agent --project-root .`:
    error slice, model, or previous decision.
 3. Call `act --action review_hypothesis` with an inline `config` object or a
    workspace-relative `config_path`. Read exact matches and related approaches.
+   Check `change_review` for differences in resolved execution settings. It
+   compares with the registered control first, then an explicit parent. If
+   neither is specified, it looks for an exact match or the latest verified
+   run in the same declared model family. An unavailable explicit reference
+   stays unavailable. The review lists up to 12 changed key paths and eight
+   axes, with a total path count. Explain any confounders and plan ablations
+   when several axes change. These hints do not establish causal effects or
+   replace the exact-repeat rule.
 4. Record `record_research_insight` and save its ID. Use `plan_research_probe` to
    state the control, one intervention, alternative explanation, expected result,
    budget, and decision/stop rules. Link `research.insight_id` in the config (or

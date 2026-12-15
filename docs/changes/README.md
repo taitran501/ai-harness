@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-15 | Compare proposed execution settings with a verified reference | Pending | [research-change-review](research-change-review.md) |
 | 2026-12-15 | Verify holdouts, scoring, paired evidence and initial submission eligibility | Working tree | [scientific-evidence-integrity](scientific-evidence-integrity.md) |
 | 2026-12-12 | Open ASR / text-generation task scope: register `speech_recognition` + `text_generation` in `GENERIC_ALLOWED_METRICS` and `KNOWN_TASK_TYPES` so WER/CER/BLEU tasks run through the generic aggregate | Working tree | [asr-generation-task-scope](asr-generation-task-scope.md) |
 | 2026-12-12 | Test-suite slow setup: toolchain workspace copies only harness+tools, not the whole repo | [#143](https://github.com/taitran501/ai-harness/pull/143) | [test-suite-slow-setup](test-suite-slow-setup.md) |
