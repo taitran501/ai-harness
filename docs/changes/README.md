@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-15 | Replay agent research decisions across five restart cycles | Pending | [autonomous-research-benchmark](autonomous-research-benchmark.md) |
 | 2026-12-15 | Batch fixed-class F1 resampling and bound the evaluation cache | Pending | [efficient-paired-resampling](efficient-paired-resampling.md) |
 | 2026-12-15 | Use verified comparison history to prioritize research | Pending | [research-planning-history](research-planning-history.md) |
 | 2026-12-15 | Verify preregistered configuration changes before reserving comparisons | [#148](https://github.com/taitran501/ai-harness/pull/148) | [intervention-verification](intervention-verification.md) |

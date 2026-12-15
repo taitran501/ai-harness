@@ -158,6 +158,20 @@ are prior researcher notes. Their presence does not verify a causal claim.
 If the mechanism still merits testing, explain the new evidence or changed
 conditions in `research.revisit_reason` and register the comparison.
 
+### Replay research decisions offline
+
+From the framework checkout, run `python tools/benchmark_research_agent.py`.
+Add `--details` for every expected and observed decision, or `--cycles 1`
+for a short check. The process exits with code 1 on a behavioral mismatch.
+
+The default replay uses a disposable workspace with two rejected comparisons
+and one supported result. Each of five cycles reopens the bridge, rotates to
+an untried family and checks six proposals against the research review used
+before full validation. It checks recovery of the earlier rejections, ranking,
+review routing and diagnosis of an execution failure. The benchmark measures
+scripted admission and planning behavior. It does not train models, call an
+LLM, consume provider quota or measure leaderboard performance.
+
 ### Verify an intervention against its registered control
 
 For a single loss change, add `"intervention_paths": ["model.params.loss"]`
