@@ -1,0 +1,16 @@
+{
+  "family_id": "representation",
+  "mechanism_id": "pixel_standardization",
+  "observation": "Both raw-input models confused 8 with 1 three times and 9 with 8 three times on the discovery folds.",
+  "mechanism": "Giving low-variance pixels more relative weight might separate strokes that have little influence on the raw linear fit.",
+  "intervention": "Use the built-in per-fold numeric standardization instead of raw intensities with the control classifier.",
+  "alternative": "Rare pixels may amplify outliers. Scaling can also change effective regularization.",
+  "revisit_reason": "Keep the original linear classifier fixed to isolate a change to feature scale after testing the tree ensemble.",
+  "path": "model.params.transform",
+  "model": {
+    "name": "baseline",
+    "params": {
+      "class_weight": "balanced"
+    }
+  }
+}

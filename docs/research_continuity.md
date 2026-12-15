@@ -172,6 +172,42 @@ review routing and diagnosis of an execution failure. The benchmark measures
 scripted admission and planning behavior. It does not train models, call an
 LLM, consume provider quota or measure leaderboard performance.
 
+### Run a live local trial with a research agent
+
+An agent or human can choose one intervention at a time using the Digits
+dataset bundled with scikit-learn. The CLI handles training and verification.
+It never calls an LLM service. Run these commands from the framework checkout
+with a new directory. The checked-in JSON files replay one recorded session.
+
+```bash
+python -m tools.live_research_trial scratch/digits start
+python -m tools.live_research_trial scratch/digits propose --proposal examples/live_research_trial/round1.json
+python -m tools.live_research_trial scratch/digits propose --proposal examples/live_research_trial/round2.json
+python -m tools.live_research_trial scratch/digits propose --proposal examples/live_research_trial/round3.json
+python -m tools.live_research_trial scratch/digits confirm --review examples/live_research_trial/review.json
+```
+
+For a new investigation, read the JSON summary after training each model.
+Use the observed confusions to write the next proposal and supply your own
+retrospective. Each proposal changes exactly one setting relative to the
+raw, class-balanced logistic control. Use the built-in `baseline` or
+`random_forest` with explicit `params`. Each run starts with a fold-zero
+smoke test. The discovery workspace seals three-fold predictions and
+records the plan, evaluation and checkpoint for each comparison.
+
+`confirm` validates the three comparisons and records the retrospective.
+Candidates must gain at least 0.005 macro-F1 and clear the multiplicity-adjusted
+one-sided bootstrap check. The highest qualifying gain wins, with experiment
+ID breaking ties. The tool closes discovery by exclusively creating
+`selection.json`. If nobody qualifies, the holdout stays closed. Otherwise
+it refits the control and the locked model on the discovery rows, evaluates
+both on the 360 held-out rows in `confirmation/` and reports the paired
+decision. Read `RESEARCH_PROGRESS.md` in each task's artifact directory.
+
+The public dataset and deterministic split make this a procedural check.
+The same split cannot supply fresh evidence for a follow-up study. A replay
+after a failure requires a new root and counts only as a reproducibility check.
+
 ### Verify an intervention against its registered control
 
 For a single loss change, add `"intervention_paths": ["model.params.loss"]`

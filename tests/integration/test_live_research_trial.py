@@ -1,0 +1,101 @@
+"""Boundary checks for the offline, agent-driven research example."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from tools import live_research_trial as trial
+
+
+class LiveResearchTrialTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "trial"
+
+    def test_disjoint_repeatable_split_and_isolated_attachment(self):
+        train, holdout = trial.split_digits()
+        self.assertEqual((len(train), len(holdout)), (1437, 360))
+        self.assertFalse(set(train.id).intersection(holdout.id))
+        self.assertEqual(sorted(train.fold.value_counts()), [479] * 3)
+        with patch("harness.skill_injector.install_global_skills") as install:
+            memory = trial.initialize(self.root)
+            self.assertEqual(memory.spec.name, "Digits discovery")
+            self.assertFalse((self.root / "dataset/dev.csv").exists())
+            self.assertTrue(train.equals(memory.spec.load_dataset_split("train", self.root)))
+            self.assertTrue((self.root / ".agents/skills/harness/SKILL.md").exists())
+            with self.assertRaises(FileExistsError):
+                trial.initialize(self.root)
+            install.assert_not_called()
+
+    def test_probe_failure_prevents_full_run(self):
+        memory = trial.initialize(self.root)
+        with patch.object(trial, "run", return_value=1) as run:
+            with self.assertRaisesRegex(RuntimeError, "Run failed"):
+                trial.baseline(memory)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][-3:], ["--debug", "--fold", "0"])
+        self.assertEqual(memory.sync(), [])
+
+    def test_proposals_are_single_changes_and_disallow_custom_factories(self):
+        examples = Path(trial.__file__).resolve().parents[1] / "examples/live_research_trial"
+        proposals = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(examples.glob("round*.json"))]
+        self.assertEqual(len(proposals), trial.HORIZON)
+        for proposal in proposals:
+            changes = trial.changed_settings({"model": trial.BASE_MODEL}, {"model": proposal["model"]})
+            self.assertEqual([".".join(path) for path in changes], [proposal["path"]])
+        bad = proposals[0]
+        bad["model"]["params"]["C"] = 0.25
+        with self.assertRaisesRegex(ValueError, "single model change"):
+            trial.compare(None, "exp001", bad)
+        bad["model"]["factory"] = "example.factory"
+        with self.assertRaisesRegex(ValueError, "built-in"):
+            trial.compare(None, "exp001", bad)
+
+    def test_selection_requires_complete_history_and_both_checks(self):
+        receipts = [
+            {"candidate": trial.reference(f"exp{i:03d}", "oof"), "gain": gain,
+             "control": trial.reference(trial.CONTROL, "oof"),
+             "checks": {"metric_gain": "pass", "uncertainty": "pass"},
+             "reason_codes": ["CONFIRMATION_REQUIRED"]}
+            for i, gain in enumerate([0.01, 0.02, 0.02], 1)
+        ]
+        self.assertEqual(trial.select(receipts[::-1]), receipts[1])
+        receipts[1]["checks"]["uncertainty"] = "fail"
+        receipts[2]["checks"]["metric_gain"] = "fail"
+        self.assertEqual(trial.select(receipts), receipts[0])
+        receipts[0]["reason_codes"].append("EVIDENCE_MISSING")
+        self.assertIsNone(trial.select(receipts))
+        for invalid in (receipts[:2], [receipts[0]] * 3):
+            with self.assertRaisesRegex(ValueError, "three comparisons"):
+                trial.select(invalid)
+        receipts[0]["candidate"]["partition"] = "confirmation"
+        with self.assertRaisesRegex(ValueError, "discovery comparisons"):
+            trial.select(receipts)
+
+    def test_closed_trial_prevents_more_search_and_another_confirmation(self):
+        self.root.mkdir()
+        (self.root / "selection.json").write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "closed"):
+            trial.propose(self.root, {})
+        with self.assertRaisesRegex(ValueError, "closed"):
+            trial.confirm(self.root, {})
+        self.assertFalse((self.root / "confirmation").exists())
+
+    def test_holdout_stays_closed_if_the_training_split_drifted(self):
+        decisions = [{"kind": "decision", "evaluation_id": i} for i in range(1, 4)]
+
+        def pair(root, n):
+            receipt = {"candidate": trial.reference(f"exp{n:03d}", "oof"),
+                       "control": trial.reference(trial.CONTROL, "oof"),
+                       "checks": {"metric_gain": "fail"}, "reason_codes": ["BELOW_MINIMUM_EFFECT"]}
+            return receipt, {"control": {"manifest": {"data_sha256": "stale"}}}
+
+        with patch.object(trial, "discovery") as discovery, \
+                patch.object(trial, "verified_comparison_evidence", side_effect=pair):
+            discovery.return_value.entries.return_value = decisions
+            with self.assertRaisesRegex(ValueError, "discovery data"):
+                trial.confirm(self.root, {})
+        self.assertFalse((self.root / "selection.json").exists())
+        self.assertFalse((self.root / "confirmation").exists())
