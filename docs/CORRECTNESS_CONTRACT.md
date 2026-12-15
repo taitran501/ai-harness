@@ -22,7 +22,8 @@ This document specifies the invariants, evidence contracts, and verification gat
 ### Prediction Batch Contract (`PredictionBatch`)
 - Every prediction batch carries instance IDs, predicted labels, class probabilities, and declared class ordering.
 - Probability-based metrics (such as `roc_auc` or `logloss`) strictly reject label-only inputs.
-- Supported generic evaluation metrics: `accuracy`, `macro_f1`, `micro_f1`, `roc_auc`, `logloss`, `rmse`, `mae`, and `r2`.
+- The task-specific metric list lives in `harness.evaluation.GENERIC_ALLOWED_METRICS`. Multiclass Brier and macro average precision preserve every declared class even when a fold lacks that class. Multiclass Brier uses the mean sum of squared errors across the class vector.
+- Transcription and generation require one non-null prediction per ID. The generic scorer computes only the configured metric among WER, CER, BLEU and exact match. Without explicit folds or a grouping column, these tasks use ordinary K-fold splits.
 - Custom plugin scorers retain their official aggregate score.
 - Multi-task weighted score aggregation requires matching subtask metrics and optimization directions.
 - Every declared target column must be completely evaluated across all instances.
@@ -35,6 +36,14 @@ This document specifies the invariants, evidence contracts, and verification gat
 - Tasks with multiple input variants require an explicit `data.selection_variant`.
 - The task random seed is authoritative; if omitted, the runtime defaults to 42.
 - Declared split and development dataset paths never silently fall back if missing.
+- A missing explicit training file override raises an error. When a dataset contains a fold column and a split file is declared, both assignments must agree by ID. Declared group columns must exist and be complete on both sides of each split.
+
+### Promotion evidence
+
+- Independent confirmation requires `validation.partition: confirmation` on the task and both runs. The strategy must be `holdout` or `external_holdout`. The two sealed execution plans must describe the same single, nonempty holdout with no shared training and validation IDs. The framework cannot detect prior human or external use of a holdout.
+- Grouped bootstrap requires at least two independent units. A row bootstrap stratified into singleton strata also has no resampling variability and cannot support promotion.
+- A demonstrated gain requires an indexed supported evaluation, a matching comparison reservation and the current candidate and control manifests. Include the candidate experiment ID in the insight's evidence. Only its evaluated control may also be included.
+- A near-duplicate pitch requires paired OOF evidence for both cited runs. The preflight files must match their sealed predictions on the same split or reproducible submission files built by the plugin. Changing the incumbent invalidates the preflight. Text preflight compares aligned strings using the submission disagreement floor, which defaults to 2%.
 
 ---
 
@@ -77,6 +86,7 @@ Consumers (such as the candidate pool and dashboard) reject artifacts with missi
 ## 5. Submission Packaging and Audit Gates
 
 ### Submission Contract
+- The first dispatch requires a locked baseline with the same experiment ID. The gate rechecks this condition under the dispatch lock.
 - Packaging a competition submission requires an active task plugin that implements both `submission_builder` and `submission_validator`.
 - Submissions require a hashed `test_predictions.csv` explicitly tagged as `test` in the full-run manifest.
 - **Out-of-fold validation predictions are never accepted as test submission predictions.**

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,7 +20,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from harness.artifacts import digest, sha256
+from harness.artifacts import _fresh_sha256, digest, sha256
 from harness.audit_gate import semantic_prediction_hash
 from harness.io_utils import atomic_write_json
 from harness.policy_schema import validate_document
@@ -334,19 +335,28 @@ def run_candidate_preflight(
             "Please provide an explicit incumbent_path."
         )
 
-    # Read CSVs
-    df_cand = pd.read_csv(cand_p)
-    df_inc = pd.read_csv(inc_p)
+    from harness.task_spec import load_active_task_spec
+    spec = load_active_task_spec(project.task_config_path)
+    text_task = bool(spec.subtasks) and all(
+        st.task_type in {"speech_recognition", "text_generation"} for st in spec.subtasks.values()
+    )
+    # Preserve transcription strings such as "001" and "NA".
+    csv_options = dict(dtype=str, keep_default_na=False) if text_task else {}
+    df_cand = pd.read_csv(cand_p, **csv_options)
+    df_inc = pd.read_csv(inc_p, **csv_options)
 
     # Determine ID column
     resolved_id_col = id_col
     if not resolved_id_col:
-        for col in ("id", "ID", "Id", "row_id", "sample_id"):
+        for col in (spec.id_column, "id", "ID", "Id", "row_id", "sample_id"):
             if col in df_cand.columns and col in df_inc.columns:
                 resolved_id_col = col
                 break
 
     if resolved_id_col:
+        for frame in (df_cand, df_inc):
+            if frame[resolved_id_col].isna().any() or frame[resolved_id_col].eq("").any():
+                raise ValueError("Prediction IDs must be non-null")
         if df_cand[resolved_id_col].duplicated().any():
             raise ValueError(f"Duplicate IDs detected in candidate predictions column '{resolved_id_col}'")
         if df_inc[resolved_id_col].duplicated().any():
@@ -369,7 +379,18 @@ def run_candidate_preflight(
 
     # Determine Prediction column
     resolved_pred_col = pred_col
-    if not resolved_pred_col:
+    if text_task and not resolved_pred_col:
+        if len(spec.subtasks) != 1:
+            raise ValueError("Specify pred_col for a multi-output text task")
+        key, sub = next(iter(spec.subtasks.items()))
+        def text_column(frame):
+            choices = (f"pred_{key}", key, sub.column, "prediction", "pred")
+            match = next((c for c in choices if c in frame and c != resolved_id_col), None)
+            if not match:
+                raise ValueError("Specify pred_col for this text prediction file")
+            return match
+        resolved_pred_col, inc_pred_col = text_column(df_cand), text_column(df_inc)
+    elif not resolved_pred_col:
         cand_cols = [c for c in df_cand.columns if c != resolved_id_col]
         inc_cols = [c for c in df_inc.columns if c != resolved_id_col]
         if len(cand_cols) == 1 and len(inc_cols) == 1:
@@ -387,14 +408,28 @@ def run_candidate_preflight(
     else:
         inc_pred_col = resolved_pred_col
 
-    y_cand = df_cand[resolved_pred_col].to_numpy(dtype=np.float64)
-    y_inc = df_inc[inc_pred_col].to_numpy(dtype=np.float64)
-
-    similarity = compute_prediction_similarity(y_cand, y_inc)
-    rho = similarity["spearman_rho"]
+    if text_task:
+        if not resolved_id_col or df_cand.empty:
+            raise ValueError("Text preflight requires nonempty, ID-aligned predictions")
+        floor = float((spec.submission_spec or {}).get("min_diff_pct", 2)) / 100
+        if not 0 <= floor <= 1:
+            raise ValueError("Invalid text disagreement floor")
+        disagreement = float((df_cand[resolved_pred_col] != df_inc[inc_pred_col]).mean())
+        similarity = dict(method="exact_disagreement", disagreement=disagreement, minimum_disagreement=floor)
+    else:
+        y_cand = df_cand[resolved_pred_col].to_numpy(dtype=np.float64)
+        y_inc = df_inc[inc_pred_col].to_numpy(dtype=np.float64)
+        similarity = compute_prediction_similarity(y_cand, y_inc)
+        rho = similarity["spearman_rho"]
 
     # Epistemic classification
-    if rho >= 0.999:
+    if text_task:
+        flagged = disagreement == 0 or disagreement < floor
+        classification = "SIMILAR_TEXT" if flagged else "DIVERSE_CANDIDATE"
+        verdict = "FLAGGED_NEAR_DUPLICATE" if flagged else "PASS"
+        delusion_warning = "Similar text predictions require verified paired OOF gain." if flagged else None
+        recommendation = f"Text predictions differ on {disagreement:.2%} of aligned rows."
+    elif rho >= 0.999:
         classification = "TRIVIAL_PERTURBATION"
         verdict = "FLAGGED_NEAR_DUPLICATE"
         delusion_warning = (
@@ -428,8 +463,6 @@ def run_candidate_preflight(
         )
 
     try:
-        from harness.task_spec import load_active_task_spec
-        spec = load_active_task_spec(project.task_config_path)
         sem_cand = semantic_prediction_hash(df_cand, spec)
         sem_inc = semantic_prediction_hash(df_inc, spec)
     except Exception:
@@ -451,13 +484,13 @@ def run_candidate_preflight(
         "preflight_id": "preflight-" + uuid.uuid4().hex,
         "candidate": {
             "path": str(cand_p),
-            "sha256": sha256(cand_p),
+            "sha256": _fresh_sha256(cand_p),
             "semantic_hash": sem_cand,
             "row_count": len(df_cand),
         },
         "incumbent": {
             "path": str(inc_p),
-            "sha256": sha256(inc_p),
+            "sha256": _fresh_sha256(inc_p),
             "semantic_hash": sem_inc,
             "row_count": len(df_inc),
         },
@@ -508,11 +541,37 @@ def load_preflight_receipt(project_root: str | Path, preflight_id: str) -> Optio
     return receipt
 
 
+def _prediction_source(file_record, run):
+    """Match exact bytes to a sealed prediction or a reproducible plugin submission."""
+    files = run["manifest"]["files"]
+    if files.get("oof_predictions.csv") == file_record["sha256"]:
+        return "oof"
+    if ("test_predictions.csv" not in files
+            or run["manifest"].get("prediction_splits", {}).get("test_predictions.csv") != "test"):
+        return None
+    if files["test_predictions.csv"] == file_record["sha256"]:
+        return "test"
+    with tempfile.TemporaryDirectory(prefix="aih-pitch-") as tmp:
+        output = Path(tmp) / Path(file_record["path"]).name
+        predictions = pd.read_csv(run["directory"] / "test_predictions.csv")
+        path = run["plugin"].build_submission(run["context"], predictions, output) or output
+        run["plugin"].validate_submission(run["context"], path)
+        return "test" if _fresh_sha256(path) == file_record["sha256"] else None
+
+
+def validate_incumbent_file(root, receipt):
+    record = receipt["incumbent"]
+    path = (Path(root) / record["path"]).resolve()
+    if not path.is_relative_to(Path(root).resolve()) or not path.is_file() or _fresh_sha256(path) != record["sha256"]:
+        raise ValueError("Incumbent file missing or hash differs from preflight. Rerun candidate_preflight.")
+
+
 def _validate_paired_oof_gain(
     project: HarnessProject,
     evaluation_id: Optional[str],
     candidate_exp_id: Optional[str],
     incumbent_exp_id: Optional[str],
+    preflight: Dict[str, Any],
 ) -> tuple[bool, Optional[Dict[str, Any]], Optional[str]]:
     """Verify an indexed machine evaluation for the cited candidate/control pair."""
     if not evaluation_id:
@@ -522,45 +581,19 @@ def _validate_paired_oof_gain(
     if not candidate_exp_id or not incumbent_exp_id:
         return False, None, "Provide candidate_exp_id and incumbent_exp_id to bind the paired evaluation."
 
-    from harness.decision_rules import policy_directory, read_decision_evaluation
+    from harness.decision_rules import verified_gain_evidence
 
-    directory = policy_directory(project)
     try:
-        index = json.loads((directory / "evaluations.json").read_text(encoding="utf-8"))
-        if evaluation_id not in set(index.get("evaluations", {}).values()):
-            return False, None, "The paired OOF evaluation is not indexed as verified workspace evidence."
-        receipt = read_decision_evaluation(directory / f"{evaluation_id}.json")
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        receipt, runs = verified_gain_evidence(project, evaluation_id)
+        for role, exp_id in (("candidate", candidate_exp_id), ("control", incumbent_exp_id)):
+            if receipt[role]["id"] != exp_id or receipt[role]["partition"] != "oof":
+                return False, None, "Evaluation must match the specified candidate and incumbent OOF runs."
+        candidate_kind = _prediction_source(preflight["candidate"], runs["candidate"])
+        control_kind = _prediction_source(preflight["incumbent"], runs["control"])
+        if not candidate_kind or candidate_kind != control_kind:
+            return False, None, "Preflight files must match the evaluated runs on the same prediction split."
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         return False, None, f"Could not verify the paired OOF evaluation: {exc}"
-
-    candidate = receipt.get("candidate") or {}
-    control = receipt.get("control") or {}
-    checks = receipt.get("checks") or {}
-    lower_bound = (receipt.get("uncertainty") or {}).get("lower_bound")
-    valid = (
-        receipt.get("evaluation_id") == evaluation_id
-        and receipt.get("outcome") == "supported"
-        and receipt.get("preregistered") is True
-        and candidate.get("kind") == "full_run"
-        and candidate.get("id") == candidate_exp_id
-        and candidate.get("partition") == "oof"
-        and control.get("kind") == "full_run"
-        and control.get("id") == incumbent_exp_id
-        and control.get("partition") == "oof"
-        and candidate_exp_id != incumbent_exp_id
-        and checks.get("identity") == "pass"
-        and checks.get("metric_gain") == "pass"
-        and checks.get("uncertainty") == "pass"
-        and isinstance(receipt.get("gain"), (int, float))
-        and receipt["gain"] > 0
-        and isinstance(lower_bound, (int, float))
-        and lower_bound > 0
-    )
-    if not valid:
-        return False, None, (
-            "The evaluation must be machine-supported, preregistered, positive-gain OOF evidence "
-            "for the specified candidate and incumbent."
-        )
     return True, receipt, None
 
 
@@ -609,6 +642,10 @@ def validate_candidate_pitch(
                            "citation_claims": receipt.get("citation_claims", [])}, action="candidate_pitch")
         if citation_admission.get("admission") not in {"allowed", "not_applicable"}:
             errors.append(f"Citation admission is {citation_admission.get('admission')}: {citation_admission.get('reason')}")
+        try:
+            validate_incumbent_file(project.root, receipt)
+        except (ValueError, OSError) as exc:
+            errors.append(str(exc))
         requested_path = candidate_path or receipt["candidate"]["path"]
         prediction_path = Path(requested_path)
         if not prediction_path.is_absolute():
@@ -622,7 +659,7 @@ def validate_candidate_pitch(
             errors.append("Candidate pitch validation is limited to files inside the active workspace.")
         if inside_workspace and not prediction_path.is_file():
             errors.append(f"Candidate prediction file does not exist: {prediction_path}")
-        elif inside_workspace and sha256(prediction_path) != receipt["candidate"]["sha256"]:
+        elif inside_workspace and _fresh_sha256(prediction_path) != receipt["candidate"]["sha256"]:
             errors.append("Candidate prediction hash differs from the cited preflight receipt; rerun candidate_preflight.")
         if inside_workspace and prediction_path.is_file():
             try:
@@ -646,9 +683,10 @@ def validate_candidate_pitch(
             receipt.get("verdict") == "FLAGGED_NEAR_DUPLICATE"
             or isinstance(rho, (int, float)) and rho >= 0.995
         )
-        if near_duplicate:
+        if near_duplicate and not errors:
+            description = f"Spearman rho={rho}" if rho is not None else "text disagreement below threshold"
             warnings.append(
-                f"Near duplicate (Spearman rho={rho!s}): rank similarity alone does not establish score cause. "
+                f"Near duplicate ({description}). Similarity alone does not establish score cause. "
                 "A verified paired OOF gain is required before this pitch is allowed."
             )
             verified, evaluation, reason = _validate_paired_oof_gain(
@@ -656,6 +694,7 @@ def validate_candidate_pitch(
                 paired_oof_evaluation_id,
                 candidate_exp_id,
                 incumbent_exp_id,
+                receipt,
             )
             if verified:
                 citation_bundle["paired_oof_evaluation_id"] = paired_oof_evaluation_id

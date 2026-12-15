@@ -86,53 +86,82 @@
       }
     },
     "similarity": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "spearman_rho",
-        "pearson_r",
-        "mean_abs_delta",
-        "max_abs_delta",
-        "p95_abs_delta",
-        "rank_swap_count",
-        "rank_swap_ratio"
-      ],
-      "properties": {
-        "spearman_rho": {
-          "type": "number"
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "spearman_rho",
+            "pearson_r",
+            "mean_abs_delta",
+            "max_abs_delta",
+            "p95_abs_delta",
+            "rank_swap_count",
+            "rank_swap_ratio"
+          ],
+          "properties": {
+            "spearman_rho": {
+              "type": "number"
+            },
+            "pearson_r": {
+              "type": "number"
+            },
+            "mean_abs_delta": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_abs_delta": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p95_abs_delta": {
+              "type": "number",
+              "minimum": 0
+            },
+            "rank_swap_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rank_swap_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
         },
-        "pearson_r": {
-          "type": "number"
-        },
-        "mean_abs_delta": {
-          "type": "number",
-          "minimum": 0
-        },
-        "max_abs_delta": {
-          "type": "number",
-          "minimum": 0
-        },
-        "p95_abs_delta": {
-          "type": "number",
-          "minimum": 0
-        },
-        "rank_swap_count": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "rank_swap_ratio": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "disagreement",
+            "minimum_disagreement"
+          ],
+          "properties": {
+            "method": {
+              "const": "exact_disagreement"
+            },
+            "disagreement": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minimum_disagreement": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
         }
-      }
+      ]
     },
     "classification": {
       "type": "string",
       "enum": [
         "TRIVIAL_PERTURBATION",
         "MINOR_REWEIGHTING",
-        "DIVERSE_CANDIDATE"
+        "DIVERSE_CANDIDATE",
+        "SIMILAR_TEXT"
       ]
     },
     "delusion_warning": {

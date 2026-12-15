@@ -88,6 +88,15 @@ class SubmissionGate:
         self.plugin = load_task_plugin(self.project.plugin_id, self.context)
         self.directory = policy_directory(self.project)
 
+    def _require_initial_baseline(self, exp_id):
+        path = self.project.artifacts_dir / "competition_state.json"
+        state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        gates = state.get("gates", {})
+        if gates.get("baseline_locked") is not True or not gates.get("baseline_exp_id"):
+            raise SubmissionGateError("BASELINE_REQUIRED", "Lock a verified baseline before the first dispatch.")
+        if gates["baseline_exp_id"] != exp_id:
+            raise SubmissionGateError("PROMOTION_EVIDENCE_REQUIRED")
+
     def _history(self, competition):
         events = read_submission_events(self.project.root)
         latest = _intent_states(events, competition)
@@ -211,8 +220,13 @@ class SubmissionGate:
             "assessment": assessment,
         }
 
-    @staticmethod
-    def _validate_preflight_model_binding(receipt, model_binding):
+    def _validate_preflight_model_binding(self, receipt, model_binding):
+        from harness.candidate_preflight import validate_incumbent_file
+
+        try:
+            validate_incumbent_file(self.project.root, receipt)
+        except (OSError, ValueError) as exc:
+            raise SubmissionGateError("PREFLIGHT_INCUMBENT_MISMATCH", str(exc)) from exc
         version = receipt.get("schema_version", 1)
         if version < 3:
             if model_binding["governance_required"]:
@@ -252,7 +266,9 @@ class SubmissionGate:
         partition = cfg.get("validation", {}).get("partition", "oof")
         evidence = resolve_evidence(dict(kind="full_run", id=exp_id, partition=partition), project=self.project, task_spec=self.spec, plugin=self.plugin)
         predictions = run_dir / "test_predictions.csv"
-        if "test_predictions.csv" not in evidence["manifest"]["files"] or not predictions.is_file():
+        manifest = evidence["manifest"]
+        if (predictions.name not in manifest["files"] or not predictions.is_file()
+                or manifest.get("prediction_splits", {}).get(predictions.name) != "test"):
             raise SubmissionGateError("TEST_EVIDENCE_REQUIRED")
         # Bind the actual file to plugin-built output from sealed test predictions.
         with tempfile.TemporaryDirectory(prefix="aih-payload-") as staging:
@@ -386,12 +402,7 @@ class SubmissionGate:
             # Initial dispatch is allowed only for the explicitly configured
             # baseline anchor; approval/preflight alone cannot turn any run
             # into a first candidate.
-            state_path = self.project.artifacts_dir / "competition_state.json"
-            state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
-            gates = state.get("gates", {})
-            baseline_id = gates.get("baseline_exp_id")
-            if baseline_id is not None and exp_id != baseline_id:
-                raise SubmissionGateError("PROMOTION_EVIDENCE_REQUIRED")
+            self._require_initial_baseline(exp_id)
         if preflight_receipt:
             self._validate_preflight_model_binding(preflight_receipt, model_binding)
         subject = digest(dict(competition=competition, payload_sha256=payload_hash, exp_id=exp_id))
@@ -514,6 +525,8 @@ class SubmissionGate:
             _, _, _, current_hash = self._history(competition)
             if current_hash != receipt["history_snapshot_sha256"]:
                 raise SubmissionGateError("HISTORY_CHANGED", "Dispatch history changed; evaluate again.")
+            if receipt["purpose"] == "initial":
+                self._require_initial_baseline(exp_id)
             if digest(resolve_research_policy(self.project, self.spec).to_dict()) != receipt["policy_sha256"]:
                 raise SubmissionGateError("POLICY_CHANGED")
             from harness.model_assets.lineage import model_policy_digest

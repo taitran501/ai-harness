@@ -610,7 +610,12 @@ class ResearchMemory:
             evidence = entry.get("evidence") or []
             backed_run = bool(set(evidence) & verified_run_ids)
             backed_receipt = (entry.get("id") in decision_ids or entry.get("evaluation_id") in evaluation_ids)
-            if backed_run or backed_receipt:
+            if kind == "insight" and entry.get("empirical_status") == "demonstrated_gain":
+                verified = self._gain_is_bound(entry.get("decision_evaluation_id"), evidence)
+                classification = "verified" if verified else "unsupported_legacy_assertion"
+            elif kind == "insight" and (entry.get("citation_admission") or {}).get("admission") == "blocked":
+                classification = "hypothesis"
+            elif backed_run or backed_receipt:
                 classification = "verified"
             elif kind == "probe_plan" and entry.get("verification_status") == "preregistered":
                 classification = "active_probe"
@@ -957,6 +962,18 @@ class ResearchMemory:
             raise ValueError("Evidence references must identify verified full runs for the current task")
         return list(dict.fromkeys(evidence))
 
+    def _gain_is_bound(self, evaluation_id, evidence):
+        from harness.decision_rules import verified_gain_evidence
+
+        try:
+            receipt, _ = verified_gain_evidence(self.root, evaluation_id, task_spec=self.spec, plugin=self.plugin)
+            candidate = receipt["candidate"]["id"]
+            return candidate in evidence and set(evidence) <= {candidate, receipt["control"]["id"]}
+        except StateIntegrityError:
+            raise
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def record_insight(self, *, title, observation, mechanism, next_action, evidence=None,
                        parent_insight_id=None, session_id=None, family_id: Optional[str] = "unclassified",
                        source_refs: Optional[List[str]] = None,
@@ -980,20 +997,11 @@ class ResearchMemory:
                 any(not isinstance(ref, str) or not ref.strip() for ref in citation_audit_refs)):
             raise ValueError("citation_audit_refs must be a list of receipt paths")
         citation_admission = {"status": "not_applicable", "admission": "not_applicable"}
-        if empirical_status == "demonstrated_gain":
-            try:
-                from harness.decision_rules import policy_directory, read_decision_evaluation
-
-                evaluation = read_decision_evaluation(
-                    policy_directory(self.root) / f"{decision_evaluation_id}.json") if decision_evaluation_id else None
-                if not evaluation or evaluation.get("evaluation_id") != decision_evaluation_id or evaluation.get("outcome") != "supported":
-                    raise ValueError("MACHINE_EVALUATED_GAIN_RECEIPT_REQUIRED")
-            except StateIntegrityError:
-                raise
-            except (OSError, ValueError, KeyError, TypeError):
-                empirical_status = "hypothesis"
-                citation_admission = {"status": "blocked", "admission": "blocked",
-                                      "reason": "MACHINE_EVALUATED_GAIN_RECEIPT_REQUIRED"}
+        evidence_list = self._evidence(evidence) if evidence else []
+        if empirical_status == "demonstrated_gain" and not self._gain_is_bound(decision_evaluation_id, evidence_list):
+            empirical_status = "hypothesis"
+            citation_admission = {"status": "blocked", "admission": "blocked",
+                                  "reason": "MACHINE_EVALUATED_GAIN_RECEIPT_REQUIRED"}
         requires_citation_review = empirical_status == "external_report" or bool(source_refs or citation_claims)
         if requires_citation_review and empirical_status in {"external_report", "demonstrated_gain"}:
             from harness.citation_audit import enforce_citation_admission
@@ -1015,10 +1023,6 @@ class ResearchMemory:
         with workspace_lock(self.path.parent):
             if parent_insight_id:
                 self._insight(parent_insight_id)
-            # Allow empty evidence for hypothesis/brainstorm insights that have
-            # not yet been verified by a full run. Non-empty evidence is still
-            # validated against verified run IDs to prevent fabricated links.
-            evidence_list = self._evidence(evidence) if evidence else []
             return self._append("insight", **fields, evidence=evidence_list,
                 parent_insight_id=parent_insight_id, session_id=session_id,
                 family_id=normalize_family(family_id), source_refs=list(source_refs or []),

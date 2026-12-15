@@ -37,6 +37,17 @@ KNOWN_TASK_TYPES = {
     "regression",
     "ranking",
     "interactive_agent",
+    # Speech / text-generation family (ASR and seq2seq). Canonical forms are
+    # what ``TASK_TYPE_NORMALIZATIONS`` resolves to; the aliases are accepted
+    # so a top-level ``task_type`` written in any recognized form validates.
+    "speech_recognition",
+    "asr",
+    "transcription",
+    "text_generation",
+    "generation",
+    "seq2seq",
+    "summarization",
+    "translation",
 }
 KNOWN_DIRECTIONS = {"maximize", "minimize"}
 KNOWN_BACKENDS = {"local", "kaggle", "modal", "colab"}

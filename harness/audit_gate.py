@@ -109,7 +109,7 @@ def prediction_contract(spec, frame):
             for name in (f"pred_{key}", f"proba_{key}"):
                 if name in frame:
                     columns[name] = "continuous" if name.startswith("proba_") or is_continuous else (
-                        "text" if sub.task_type in {"generative", "generative_nlp", "text_generation"} else "discrete")
+                        "text" if sub.task_type in {"generative", "generative_nlp", "text_generation", "speech_recognition"} else "discrete")
             if f"pred_{key}" not in columns:
                 raise ValueError(f"SCHEMA_MISMATCH: missing pred_{key}")
             if sub.task_type in {"ranking", "retrieval"}:

@@ -141,8 +141,11 @@ class ExperimentValidator:
             except Exception:
                 group_column = None
 
-        if not group_column or group_column not in train_df.columns or group_column not in val_df.columns:
-            return  # Column not available in this view
+        if not group_column:
+            return
+        for role, frame in (("training", train_df), ("validation", val_df)):
+            if group_column not in frame or frame[group_column].isna().any():
+                raise ValueError(f"Declared group column '{group_column}' must exist and contain no nulls in {role}")
 
         train_groups: Set[Any] = set(train_df[group_column].dropna().unique())
         val_groups: Set[Any] = set(val_df[group_column].dropna().unique())

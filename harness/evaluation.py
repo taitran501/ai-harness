@@ -154,10 +154,11 @@ MAXIMIZE_METRICS = {
 #: available for each. This table is the single source of truth and is kept
 #: in sync with the ``available`` dicts computed in ``evaluate()``: it lists
 #: exactly the metric names the generic path can score for each stock task
-#: type. Task types not listed here (segmentation, ASR, detection, NER,
+#: type. Task types not listed here (segmentation, detection, NER,
 #: interactive/agent tasks, ...) are not generically scorable; a custom
-#: ``paths.metrics_evaluator`` is required for them.
-#: All of these task types share the regression scoring branch in
+#: ``paths.metrics_evaluator`` is required for them. Speech recognition and
+#: text generation are generically scorable via ``_GENERATION_METRICS``.
+#: The regression-family task types share the regression scoring branch in
 #: ``evaluate()`` and therefore score the same metric set.
 _REGRESSION_METRICS = {
     "rmse",
@@ -191,6 +192,17 @@ _CLASSIFICATION_METRICS = {
     "brier_score",
     "qwk",
 }
+#: Generation / transcription metrics the generic path can score. Both
+#: ``speech_recognition`` (ASR) and ``text_generation`` (seq2seq,
+#: summarization, translation) route through the same ``evaluate()`` branch
+#: and score this set. WER and CER are minimized; BLEU and exact match are
+#: maximized.
+_GENERATION_METRICS = {
+    "wer",
+    "cer",
+    "bleu",
+    "exact_match",
+}
 GENERIC_ALLOWED_METRICS = {
     "regression": _REGRESSION_METRICS,
     "ranking": _REGRESSION_METRICS,
@@ -201,6 +213,8 @@ GENERIC_ALLOWED_METRICS = {
     "binary_classification": _CLASSIFICATION_METRICS,
     "multiclass_classification": _CLASSIFICATION_METRICS,
     "multilabel_classification": _CLASSIFICATION_METRICS - {"qwk", "brier_score"} | {"ndcg"},
+    "speech_recognition": _GENERATION_METRICS,
+    "text_generation": _GENERATION_METRICS,
 }
 
 
@@ -836,17 +850,9 @@ def evaluate(spec: Any, truth: pd.DataFrame, predictions: Any) -> dict:
                             warnings.filterwarnings("ignore", category=UserWarning)
                             available[name] = float(metrics.log_loss(y, reordered))
                     elif name == "pr_auc":
-                        try:
-                            val = float(metrics.average_precision_score(y, reordered, average="macro"))
-                            available[name] = 0.0 if np.isnan(val) else val
-                        except Exception:
-                            available[name] = 0.0
+                        available[name] = float(metrics.average_precision_score(y, reordered, average="macro"))
                     else:
-                        try:
-                            val = float(metrics.roc_auc_score(y, reordered, average="macro"))
-                            available[name] = 0.5 if np.isnan(val) else val
-                        except Exception:
-                            available[name] = 0.5
+                        available[name] = float(metrics.roc_auc_score(y, reordered, average="macro"))
                 else:
                     sorted_order = sorted(order)
                     reordered = prob[:, [order.index(c) for c in sorted_order]]
@@ -856,20 +862,15 @@ def evaluate(spec: Any, truth: pd.DataFrame, predictions: Any) -> dict:
                         if len(order) == 2:
                             available[name] = float(metrics.brier_score_loss(y == order[1], prob[:, 1]))
                         else:
-                            try:
-                                dum = pd.get_dummies(y)[sorted_order].to_numpy()
-                                available[name] = float(np.mean(np.sum((dum - reordered) ** 2, axis=1)))
-                            except Exception:
-                                available[name] = 0.0
+                            # Keep all declared classes, including those absent from this fold.
+                            indicators = y[:, None] == np.asarray(sorted_order)
+                            available[name] = float(np.mean(np.sum((indicators - reordered) ** 2, axis=1)))
                     elif name == "pr_auc":
                         if len(order) == 2:
                             available[name] = float(metrics.average_precision_score(y == order[1], prob[:, 1]))
                         else:
-                            try:
-                                dum = pd.get_dummies(y)[sorted_order].to_numpy()
-                                available[name] = float(metrics.average_precision_score(dum, reordered, average="macro"))
-                            except Exception:
-                                available[name] = 0.0
+                            indicators = y[:, None] == np.asarray(sorted_order)
+                            available[name] = float(metrics.average_precision_score(indicators, reordered, average="macro"))
                     else:
                         available[name] = float(
                             metrics.roc_auc_score(y == order[1], prob[:, 1])
@@ -901,12 +902,9 @@ def evaluate(spec: Any, truth: pd.DataFrame, predictions: Any) -> dict:
         }:
             y_str = [str(x) for x in y]
             p_str = [str(x) for x in p]
-            available = {
-                "wer": compute_wer(y_str, p_str),
-                "cer": compute_cer(y_str, p_str),
-                "bleu": compute_bleu(y_str, p_str),
-                "exact_match": compute_exact_match(y_str, p_str),
-            }
+            scorer = {"wer": compute_wer, "cer": compute_cer, "bleu": compute_bleu,
+                      "exact_match": compute_exact_match}.get(name)
+            available = {name: scorer(y_str, p_str)} if scorer else {}
         elif st.task_type in {"object_detection", "detection"}:
             box_ious = [compute_box_iou(b1, b2) for b1, b2 in zip(y, p)]
             available = {
@@ -999,7 +997,13 @@ def _validate_prediction_batch(spec, predictions, *, expected_ids, purpose):
             if st.task_type != "multilabel_classification" and not np.allclose(matrix.sum(axis=1), 1, atol=1e-6):
                 raise PredictionContractError("Probability rows must sum to one: " + key)
         array = np.asarray(values)
-        if st.task_type in ("regression", "ranking"):
+        if st.task_type in {"speech_recognition", "text_generation", "asr", "transcription",
+                            "generation", "seq2seq", "summarization", "translation"}:
+            if array.shape != (len(truth),) or any(
+                not pd.api.types.is_scalar(value) or pd.isna(value) for value in values
+            ):
+                raise PredictionContractError("Missing or invalid text prediction: " + key)
+        elif st.task_type in ("regression", "ranking"):
             if (
                 array.shape != (len(truth),)
                 or not np.isfinite(array.astype(float)).all()

@@ -9,6 +9,7 @@ import copy
 import json
 import math
 import os
+import re
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -207,6 +208,27 @@ def _validate_rule_policy(rule, policy, task_spec):
         raise ValueError("Decision rule weakens uncertainty policy")
 
 
+def _confirmation_split(directory, task_spec, cfg):
+    """Validate a single, task-declared holdout against its sealed execution plan."""
+    contract = _metadata(task_spec).get("validation", {})
+    strategy = task_spec.validation.strategy
+    options = cfg.get("validation", {})
+    if (contract.get("partition") != "confirmation" or strategy not in {"holdout", "external_holdout"}
+            or options.get("strategy", strategy) != strategy
+            or options.get("holdout_ratio", contract.get("holdout_ratio")) != contract.get("holdout_ratio")
+            or options.get("dev_split_name", task_spec.validation.dev_split_name) != task_spec.validation.dev_split_name):
+        raise EvidenceNotComparable(["CONFIRMATION_HOLDOUT_REQUIRED"])
+    plan = json.loads((directory / "validation_partitions.json").read_text(encoding="utf-8"))
+    declared, executed = plan["required_partitions"], plan["partitions"]
+    if len(declared) != 1 or len(executed) != 1:
+        raise EvidenceNotComparable(["CONFIRMATION_HOLDOUT_REQUIRED"])
+    train, valid = executed[0].get("train_ids"), executed[0].get("validation_ids")
+    if (not train or not valid or len(set(train)) != len(train) or set(train).intersection(valid)
+            or train != declared[0].get("train_ids") or valid != declared[0].get("validation_ids")):
+        raise EvidenceNotComparable(["CONFIRMATION_HOLDOUT_REQUIRED"])
+    return digest([train, valid])
+
+
 def resolve_evidence(reference, *, project, task_spec, plugin=None):
     """Resolve full sealed evidence. Unpaired official scores fail closed."""
     from harness.oof_revalidation import rederive_primary_score
@@ -217,13 +239,16 @@ def resolve_evidence(reference, *, project, task_spec, plugin=None):
         raise EvidenceNotComparable(["UNSUPPORTED_METRIC_PROTOCOL"])
     directory = (project.artifacts_dir / reference["id"]).resolve()
     directory.relative_to(project.artifacts_dir.resolve())
-    manifest = validate_run(directory, task_spec, plugin=plugin)
     context = TaskPluginContext(project.root, project.task_config_path, task_spec, project.plugin_id or "default")
     plugin = plugin or load_task_plugin(project.plugin_id, context)
+    manifest = validate_run(directory, task_spec, plugin=plugin, project_root=project.root)
+    if manifest["exp_id"] != reference["id"]:
+        raise EvidenceNotComparable(["IDENTITY_MISMATCH"])
     cfg = yaml.safe_load((directory / "run_config.yaml").read_text(encoding="utf-8"))
     partition = cfg.get("validation", {}).get("partition", "oof")
     if partition != reference["partition"]:
         raise EvidenceNotComparable(["IDENTITY_MISMATCH"])
+    confirmation = _confirmation_split(directory, task_spec, cfg) if partition == "confirmation" else None
     report = rederive_primary_score(directory, task_spec=task_spec, plugin=plugin, plugin_context=context)
     if not report["ok"]:
         raise EvidenceNotComparable(["EVIDENCE_MISSING"])
@@ -241,6 +266,8 @@ def resolve_evidence(reference, *, project, task_spec, plugin=None):
     positions = {v: i for i, v in enumerate(frame[task_spec.id_column])}
     frame = frame.iloc[[positions[v] for v in truth[task_spec.id_column]]].reset_index(drop=True)
     identity = {k: manifest.get(k) for k in ("task_sha256", "scorer_sha256", "custom_scorer_sha256", "data_sha256", "split_sha256")}
+    if confirmation:
+        identity["confirmation_split_sha256"] = confirmation
     identity.update(partition=partition, coverage=digest(list(truth[task_spec.id_column])),
                     scope=digest(frame[[c for c in (task_spec.id_column, "fold", "input_variant", "split") if c in frame]].to_dict("list")),
                     truth_sha256=sha256(directory / "evaluation_truth.csv"),
@@ -248,6 +275,72 @@ def resolve_evidence(reference, *, project, task_spec, plugin=None):
     return dict(reference=reference, directory=directory, manifest=manifest, cfg=cfg, truth=truth, frame=frame,
                 plugin=plugin, context=context, score=report["recomputed"], identity=identity,
                 evidence_sha256=digest(manifest), config_sha256=digest(cfg))
+
+
+def _matching_comparison_slot(project, registration, run):
+    """Match local or imported run configuration to the original reservation."""
+    rule_id = registration["rule_id"]
+    multiplicity = registration["rule"]["multiplicity"]
+    family_id = multiplicity["family_id"]
+    candidate_id = run["reference"]["id"]
+    research = run["cfg"].get("research", {})
+    path = policy_directory(project) / "comparison_families.json"
+    family = json.loads(path.read_text(encoding="utf-8"))["families"][family_id]
+    slot = family["slots"].get(rule_id + ":" + candidate_id)
+    if (not slot or slot["rule_id"] != rule_id or slot["candidate_id"] != candidate_id
+            or research.get("decision_rule_id") != rule_id
+            or family["control_sha256"] != registration["control_evidence_sha256"]
+            or family["max_comparisons"] != multiplicity["max_comparisons"]
+            or any(registration.get(k) and research.get(k) != registration[k]
+                   for k in ("probe_plan_id", "insight_id"))):
+        return None
+    remote_match = (slot.get("remote") and slot.get("source_config_sha256")
+                    and run["manifest"].get("config_sha256") == slot["source_config_sha256"]
+                    and research == slot.get("captured_research"))
+    if slot["config_sha256"] != run["config_sha256"] and not remote_match:
+        return None
+    return dict(family_id=family_id, index=slot["index"], max_comparisons=family["max_comparisons"])
+
+
+def verified_gain_evidence(project, evaluation_id, *, task_spec=None, plugin=None):
+    """Read an indexed positive decision and recheck both live runs without writing new receipts."""
+    from harness.task_spec import load_active_task_spec
+
+    project = _project(project)
+    directory = policy_directory(project)
+    if not isinstance(evaluation_id, str) or not re.fullmatch(r"evaluation-[a-f0-9]{64}", evaluation_id):
+        raise ValueError("Invalid evaluation ID")
+    index = json.loads((directory / "evaluations.json").read_text(encoding="utf-8"))
+    if evaluation_id not in index["evaluations"].values():
+        raise ValueError("Evaluation is not indexed in this workspace")
+    receipt = read_decision_evaluation(directory / f"{evaluation_id}.json")
+    interval = receipt.get("uncertainty") or {}
+    if (receipt["outcome"] != "supported" or not receipt["preregistered"]
+            or receipt["candidate"]["id"] == receipt["control"]["id"]
+            or any(receipt["checks"][key] != "pass" for key in ("identity", "metric_gain", "uncertainty"))
+            or (receipt["gain"] or 0) <= 0 or (interval.get("lower_bound") or 0) <= 0
+            or interval.get("units", 0) < 2 or interval.get("invalid_resamples")):
+        raise ValueError("A supported preregistered gain is required")
+    spec = task_spec or load_active_task_spec(project.task_config_path)
+    registration = load_registration(project, receipt["rule_id"])
+    if (registration["rule_sha256"] != receipt["rule_sha256"]
+            or registration["rule"]["control"] != receipt["control"]
+            or registration["control_evidence_sha256"] != receipt["evidence_sha256"]["control"]
+            or registration["comparison_identity_sha256"] != receipt["comparison_identity_sha256"]
+            or registration["policy_sha256"] != receipt["policy_sha256"]
+            or digest(resolve_research_policy(project, spec).to_dict()) != receipt["policy_sha256"]):
+        raise ValueError("Evaluation registration or policy changed")
+    runs = {}
+    for role in ("candidate", "control"):
+        run = resolve_evidence(receipt[role], project=project, task_spec=spec, plugin=plugin)
+        if (run["evidence_sha256"] != receipt["evidence_sha256"][role]
+                or digest(run["identity"]) != receipt["comparison_identity_sha256"]):
+            raise ValueError(f"Evaluation no longer matches the {role} run")
+        runs[role] = run
+    slot = _matching_comparison_slot(project, registration, runs["candidate"])
+    if not slot or slot != receipt["comparison_slot"]:
+        raise ValueError("Evaluation no longer matches the preregistered comparison slot")
+    return receipt, runs
 
 
 def register_decision_rule(rule, *, project, task_spec, plugin=None):
@@ -294,6 +387,8 @@ def reserve_comparison_slot(project, task_spec, cfg, *, plugin=None, resolved_sc
     registration = load_registration(project, rule_id)
     if registration.get("probe_plan_id") and research.get("probe_plan_id") != registration["probe_plan_id"]:
         raise ValueError("research.probe_plan_id must match the registered rule's plan")
+    if registration.get("insight_id") and research.get("insight_id") != registration["insight_id"]:
+        raise ValueError("research.insight_id must match the registered rule's insight")
     rule = _rule(registration["rule"])
     policy = resolve_research_policy(project, task_spec)
     _validate_rule_policy(rule, policy, task_spec)
@@ -456,14 +551,18 @@ def paired_metric_bootstrap(truth, candidate, control, scorer, *, direction="max
         labels = pd.Series(groups)
         if len(labels) != n or labels.isna().any():
             raise ValueError("Invalid group membership")
-        units = [np.flatnonzero(labels.to_numpy() == value) for value in pd.unique(labels)]
+        units = list(labels.groupby(labels, sort=False, observed=True).indices.values())
+        if len(units) < 2:
+            raise EvidenceNotComparable(["INSUFFICIENT_INDEPENDENT_UNITS"])
     else:
         units = None
     if strata is not None:
         labels = pd.Series(strata)
         if len(labels) != n or labels.isna().any():
             raise ValueError("Invalid strata")
-        strata_indices = [np.flatnonzero(labels.to_numpy() == value) for value in pd.unique(labels)]
+        strata_indices = list(labels.groupby(labels, sort=False, observed=True).indices.values())
+        if len(strata_indices) == n:
+            raise EvidenceNotComparable(["INSUFFICIENT_INDEPENDENT_UNITS"])
     else:
         strata_indices = None
     rng, gains, invalid = np.random.default_rng(seed), [], 0
@@ -518,20 +617,12 @@ def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, 
             if (registration["rule_sha256"] != receipt["rule_sha256"] or registration["policy_sha256"] != receipt["policy_sha256"] or
                 registration["control_evidence_sha256"] != b["evidence_sha256"]):
                 raise EvidenceNotComparable(["IDENTITY_MISMATCH"])
-            families_path = policy_directory(project) / "comparison_families.json"
-            families = json.loads(families_path.read_text(encoding="utf-8"))["families"]
-            slot = families[rule.multiplicity["family_id"]]["slots"].get(registration["rule_id"] + ":" + candidate["id"])
-            remote_matches = (slot and slot.get("remote") and
-                a["manifest"].get("config_sha256") == slot.get("source_config_sha256") and
-                a["cfg"].get("research", {}) == slot.get("captured_research"))
-            if slot and (slot["config_sha256"] == a["config_sha256"] or remote_matches) and a["cfg"].get("research", {}).get("decision_rule_id") == registration["rule_id"]:
-                receipt["preregistered"] = True
-                receipt["comparison_slot"] = dict(family_id=rule.multiplicity["family_id"], index=slot["index"], max_comparisons=rule.multiplicity["max_comparisons"])
+            receipt["comparison_slot"] = _matching_comparison_slot(project, registration, a)
+            receipt["preregistered"] = receipt["comparison_slot"] is not None
         if not receipt["preregistered"]:
             reasons.append("NOT_PREREGISTERED")
-        # Confirmation is an explicitly contracted independent holdout, not an agent label.
-        contracted_partition = _metadata(task_spec).get("validation", {}).get("partition")
-        receipt["independent_confirmation"] = candidate["partition"] == "confirmation" and contracted_partition == "confirmation"
+        # Both sealed runs have passed the same holdout and identity checks above.
+        receipt["independent_confirmation"] = bool(a["identity"].get("confirmation_split_sha256"))
         if policy.require_confirmation_for_adaptive_search and not receipt["independent_confirmation"]:
             reasons.append("CONFIRMATION_REQUIRED")
         def selected_score(result):

@@ -26,7 +26,9 @@ REQUIRED = (
 # For standard built-in metric evaluation (AUC, RMSE, F1, logloss, etc. via TaskPlugin),
 # minor documentation, type hint, or helper edits to harness.evaluation must never
 # invalidate completed full run artifacts.
+_STRICT_SCORER_HASH = "7996f6994be14a7ec3ceb0ff5cc4c6064401b069e6795cba17bf7580b4025937"
 CANONICAL_GENERIC_SCORER_HASHES = frozenset({
+    _STRICT_SCORER_HASH,
     "a6811e42c5a410bcb03df6607eaf373ff9522abcd8c14751727e29d9fd13c16b",
     "871e6c3c03de49f111cdb2f95434b79906efc5201e5ab2a65af9f381c396f657",
     "ac2101968711361422972bb6ebc7553133e65a9715f9a4b8e689aa54c81d1abb",
@@ -39,6 +41,10 @@ CANONICAL_GENERIC_SCORER_HASHES = frozenset({
     "13c0aef13603c34442eb9eb4e9a0aade3627ff67443e1fe5cb3def93a770b81b",
     "4768719e5ffed96a64d10322c01f5ac735fe32b447e4e674e310fca878f0fe44",
     "bcc7ab193043b0e4d581081fc1f52ae5e0097148e48a83c3493cec230ad52e35",
+    # ASR / text-generation scope opening: additive GENERIC_ALLOWED_METRICS +
+    # KNOWN_TASK_TYPES change; existing metric scoring is unchanged, so completed
+    # runs stay valid. See docs/changes/asr-generation-task-scope.md.
+    "73cd5ef7c201d56805807ca1964047216938284df38292c7ef018c55b5672ed6",
 })
 
 
@@ -428,7 +434,19 @@ def validate_run(directory, task_spec=None, *, plugin=None, expected=None, proje
             # in both the manifest and the checks, allow any recognized canonical generic scorer hash.
             if not manifest.get("custom_scorer_sha256") and not checks.get("custom_scorer_sha256"):
                 if manifest_val in CANONICAL_GENERIC_SCORER_HASHES and value in CANONICAL_GENERIC_SCORER_HASHES:
-                    continue
+                    if _STRICT_SCORER_HASH not in (manifest_val, value):
+                        continue
+                    # Old scores may contain fallback values or missing text predictions.
+                    from harness.evaluation import metric_name
+                    subtasks = getattr(task_spec, "subtasks", {})
+                    if subtasks and all(
+                        st.task_type not in {"speech_recognition", "text_generation", "asr", "transcription",
+                                             "generation", "seq2seq", "summarization", "translation"}
+                        and not (st.task_type == "multiclass_classification" and metric_name(st.primary_metric) in {"brier_score", "pr_auc"})
+                        and not (st.task_type == "multilabel_classification" and metric_name(st.primary_metric) in {"pr_auc", "roc_auc"})
+                        for st in subtasks.values()
+                    ):
+                        continue
         if manifest_val != value:
             raise ValueError(f"Run identity mismatch: {field}")
     files = manifest.get("files", {})

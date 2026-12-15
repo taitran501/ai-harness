@@ -457,6 +457,75 @@ class TestTaskValidate(unittest.TestCase):
         self.assertNotIn("qwk", multilabel)
         self.assertNotIn("brier_score", multilabel)
 
+    def test_asr_and_generation_task_types_validate_clean(self) -> None:
+        # ASR / text-generation task types and their metrics must pass static
+        # validation: no "unknown task_type" error and no "not a generic
+        # metric" flag (they belong to KNOWN_TASK_TYPES and
+        # GENERIC_ALLOWED_METRICS). Regression guard for the ASR scope opening.
+        ws = self._make_ws("tv_asr_")
+        for task_type, metric, direction in [
+            ("speech_recognition", "wer", "minimize"),
+            ("speech_recognition", "cer", "minimize"),
+            ("text_generation", "bleu", "maximize"),
+        ]:
+            raw = {
+                "task": {
+                    "id": "unit_task",
+                    "name": "Unit Task",
+                    "task_type": task_type,
+                    "primary_metric": metric,
+                    "direction": direction,
+                    "subtasks": [
+                        {"id": "main", "task_type": task_type, "column": "text",
+                         "primary_metric": metric, "direction": direction}
+                    ],
+                    "execution": {"backend": "local"},
+                }
+            }
+            cfg = _write_task(ws, raw)
+            result = validate_task(cfg, ws)
+            self.assertFalse(
+                any("unknown task_type" in e for e in result["errors"]),
+                f"{task_type}/{metric}: {result['errors']}",
+            )
+            self.assertFalse(
+                any("is not a generic metric" in m
+                    for m in result["errors"] + result["warnings"]),
+                f"{task_type}/{metric}: {result}",
+            )
+
+    def test_allowed_table_matches_evaluate_for_speech_recognition(self) -> None:
+        truth = pd.DataFrame(
+            {"id": [1, 2], "text": ["hello world", "good morning"]}
+        )
+        preds = {"text": ["hello world", "good evening"]}
+
+        def scores(metric: str) -> bool:
+            direction = "minimize" if metric in ("wer", "cer") else "maximize"
+            spec = UniversalTaskSpec.from_dict({
+                "name": "t", "task_type": "speech_recognition",
+                "primary_metric": metric, "direction": direction,
+                "id_column": "id",
+                "subtasks": [{"id": "text", "task_type": "speech_recognition",
+                              "column": "text", "primary_metric": metric,
+                              "direction": direction, "weight": 1.0}],
+            })
+            try:
+                evaluate(spec, truth, preds)
+                return True
+            except ValueError as exc:
+                return "Unsupported metric" not in str(exc)
+
+        allowed = GENERIC_ALLOWED_METRICS["speech_recognition"]
+        # ASR and text generation share one evaluate() branch -> one metric set.
+        self.assertEqual(allowed, GENERIC_ALLOWED_METRICS["text_generation"])
+        for metric in sorted(allowed):
+            self.assertTrue(
+                scores(metric), f"{metric} is in the table but evaluate() rejects it"
+            )
+        self.assertFalse(scores("accuracy"))
+        self.assertNotIn("accuracy", allowed)
+
 
 class ValidatorTests(unittest.TestCase):
     def test_assert_parameter_limit_exceeded(self):
