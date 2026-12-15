@@ -587,6 +587,72 @@ def paired_metric_bootstrap(truth, candidate, control, scorer, *, direction="max
                 upper_bound=None, invalid_resamples=invalid)
 
 
+def _prepare_macro_f1(task_spec, candidate, control):
+    """Encode one fixed label vocabulary once for both sides of a paired bootstrap."""
+    from harness.evaluation import _normalize_class_array, _normalize_class_value
+    from harness.oof_revalidation import build_variant_predictions
+    from harness.plugins import TaskPlugin
+    from harness.task_spec import UniversalTaskSpec
+
+    if (len(task_spec.subtasks) != 1 or
+            type(task_spec).evaluate_predictions is not UniversalTaskSpec.evaluate_predictions):
+        return None
+    sub = next(iter(task_spec.subtasks.values()))
+    if (sub.task_type not in {"binary_classification", "multiclass_classification"}
+            or not sub.classes or sub.column_prefix or sub.condition or sub.weight <= 0
+            or metric_name(sub.primary_metric) != "macro_f1"):
+        return None
+    for item in (candidate, control):
+        if (type(item["plugin"]).evaluate_predictions is not TaskPlugin.evaluate_predictions
+                or item["cfg"].get("paths", {}).get("metrics_evaluator")):
+            return None
+    truth = candidate["truth"]
+    if not np.asarray(task_spec.compute_evaluation_masks(truth)[sub.id]).all():
+        return None
+    classes = {_normalize_class_value(c): i for i, c in enumerate(sub.classes)}
+    size = len(classes)
+    if size != len(sub.classes):
+        return None
+
+    def encode(values):
+        labels = _normalize_class_array(values)
+        if labels.shape != (len(truth),):
+            return None
+        try:
+            return np.fromiter(map(classes.__getitem__, labels), dtype=np.intp, count=len(labels))
+        except KeyError:
+            return None
+
+    y = encode(truth[sub.column or sub.id].to_numpy())
+    if y is None:
+        return None
+    prepared = {}
+
+    def score(truth, frame, indices):
+        actual = y[indices]
+        predicted = prepared[id(frame)][indices]
+        support = np.bincount(actual, minlength=size) + np.bincount(predicted, minlength=size)
+        hits = np.bincount(actual[actual == predicted], minlength=size)
+        # Declared classes absent from a draw contribute zero, just as in evaluate().
+        f1 = np.divide(2.0 * hits, support, out=np.zeros(size), where=support != 0)
+        # Mirror the generic weighted aggregate, including its float rounding.
+        return float(f1.mean()) * sub.weight / sub.weight
+
+    for item in (candidate, control):
+        frame = item["frame"]
+        mapping = build_variant_predictions(frame, task_spec)
+        keys = {f"pred_{sub.id}", f"pred_{sub.column or sub.id}"} & mapping.keys()
+        if len(keys) != 1:
+            return None
+        predictions = encode(mapping[keys.pop()])
+        if predictions is None:
+            return None
+        prepared[id(frame)] = predictions
+        if not math.isclose(score(truth, frame, slice(None)), item["score"], rel_tol=1e-9, abs_tol=1e-12):
+            return None
+    return score
+
+
 def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, registration=None):
     from harness.oof_revalidation import build_variant_predictions, score_predictions
     project, rule = _project(project), _rule(rule)
@@ -691,6 +757,8 @@ def evaluate_decision_rule(rule, candidate, *, project, task_spec, plugin=None, 
             result = score_predictions(task_spec, a["plugin"], a["context"], a["cfg"], sampled_truth,
                                        build_variant_predictions(sampled_frame, task_spec))
             return selected_score(result)
+        if rule.metric["scope"] == "primary" and rule.metric["name"] == "macro_f1":
+            scorer = _prepare_macro_f1(task_spec, a, b) or scorer
         # Exact additive metrics avoid rebuilding DataFrames and unrelated metric
         # diagnostics on every resample. Custom scorers and routing keep the full
         # plugin adapter. Verify the fast adapter against both recomputed scores.
