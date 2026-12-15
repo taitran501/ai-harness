@@ -72,28 +72,24 @@ def _machine_decision(memory, decision, runs):
     if any(ref.get("kind") != "full_run" or ref.get("id") not in runs for ref in refs):
         return False
     if not isinstance(memory, dict):
-        from harness.decision_rules import policy_directory, read_decision_evaluation
+        from harness.decision_rules import verified_comparison_evidence
         try:
-            receipt = read_decision_evaluation(policy_directory(memory.root) / (decision["evaluation_id"] + ".json"))
-            if receipt != evaluation:
+            receipt, live = verified_comparison_evidence(memory.root, decision["evaluation_id"],
+                                                        task_spec=memory.spec, plugin=memory.plugin)
+            if receipt != evaluation or live["candidate"]["cfg"].get("research", {}).get("insight_id") != decision.get("insight_id"):
                 return False
-        except (ValueError, OSError, KeyError):
-            return False
-        from harness.artifacts import sha256
-        from harness.decision_rules import resolve_evidence
-        try:
-            for name in ("candidate", "control"):
-                live = resolve_evidence(evaluation[name], project=memory.root, task_spec=memory.spec, plugin=memory.plugin)
-                if live["evidence_sha256"] != evaluation["evidence_sha256"][name]:
-                    return False
-                if name == "candidate" and sha256(live["directory"] / "evaluation_truth.csv") != evaluation["evidence_sha256"]["truth"]:
-                    return False
         except (ValueError, OSError, KeyError):
             return False
     return True
 
 
 def compute_macro_hypothesis_map(research_memory, run_history) -> Dict[str, Any]:
+    return map_with_decisions(research_memory, run_history)[0]
+
+
+def map_with_decisions(research_memory, run_history):
+    """Share receipt validation with planning, keeping the published map schema stable."""
+    verified = []
     entries, runs = _entries(research_memory), _verified_runs(run_history)
     insights = {e["id"]: e for e in entries if e.get("kind") == "insight"}
     families = {fid: dict(family_id=fid, label=label, state="untried", insight_count=0,
@@ -124,6 +120,7 @@ def compute_macro_hypothesis_map(research_memory, run_history) -> Dict[str, Any]
         decision = decisions[-1] if decisions else None
         plan = plans[-1] if plans else None
         machine = {d["id"]: _machine_decision(research_memory, d, runs) for d in decisions}
+        verified.extend(d for d in decisions if machine[d["id"]])
         supported = any(d.get("outcome") == "supported" and machine[d["id"]] for d in decisions)
         row["supported"] += int(supported)
         row["rejected"] += int(any(d.get("outcome") == "rejected" and machine[d["id"]] for d in decisions))
@@ -156,7 +153,7 @@ def compute_macro_hypothesis_map(research_memory, run_history) -> Dict[str, Any]
             runs=[{k: v for k, v in runs[rid].items() if k not in {"path", "timestamp"}} for rid in sorted(runs)])))
     result["map_digest"] = digest(result)
     validate_document("macro_hypothesis_map", result)
-    return result
+    return result, verified
 
 
 def _stagnation_events(states):

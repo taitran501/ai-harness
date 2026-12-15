@@ -325,8 +325,10 @@ class ResearchActionsMixin:
         n = len(suggestions.get("suggestions", []))
         if suggestions["stagnation"].get("reassess_recommended"):
             summary = (f"Stagnation detected ({suggestions['stagnation']['consecutive_non_improvements']} "
-                       f"consecutive non-improvements). {n} untried intervention(s) suggested.")
+                       f"consecutive non-improvements). {n} possible intervention(s).")
         else:
-            summary = f"{n} untried intervention(s) suggested to continue brainstorming."
+            summary = f"{n} possible intervention(s) to investigate."
+        if suggestions.get("review_count"):
+            summary += f" {suggestions['review_count']} item(s) need review."
         return ActionObservation(call.step_index, act, "SUCCESS", summary,
                                  data=suggestions, elapsed_seconds=round(time.time() - t0, 3))

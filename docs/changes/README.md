@@ -15,12 +15,13 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
-| 2026-12-15 | Verify preregistered configuration changes before reserving comparisons | Pending | [intervention-verification](intervention-verification.md) |
-| 2026-12-15 | Review verified mechanism reuse and repeated parameter trials before compute | Pending | [research-novelty-review](research-novelty-review.md) |
-| 2026-12-15 | Speed up paired macro-F1 bootstrap with fixed classes | Pending | [paired-macro-f1](paired-macro-f1.md) |
-| 2026-12-15 | Compare proposed execution settings with a verified reference | Pending | [research-change-review](research-change-review.md) |
-| 2026-12-15 | Verify holdouts, scoring, paired evidence and initial submission eligibility | Working tree | [scientific-evidence-integrity](scientific-evidence-integrity.md) |
-| 2026-12-12 | Open ASR / text-generation task scope: register `speech_recognition` + `text_generation` in `GENERIC_ALLOWED_METRICS` and `KNOWN_TASK_TYPES` so WER/CER/BLEU tasks run through the generic aggregate | Working tree | [asr-generation-task-scope](asr-generation-task-scope.md) |
+| 2026-12-15 | Use verified comparison history to prioritize research | Pending | [research-planning-history](research-planning-history.md) |
+| 2026-12-15 | Verify preregistered configuration changes before reserving comparisons | [#148](https://github.com/taitran501/ai-harness/pull/148) | [intervention-verification](intervention-verification.md) |
+| 2026-12-15 | Review verified mechanism reuse and repeated parameter trials before compute | [#147](https://github.com/taitran501/ai-harness/pull/147) | [research-novelty-review](research-novelty-review.md) |
+| 2026-12-15 | Speed up paired macro-F1 bootstrap with fixed classes | [#146](https://github.com/taitran501/ai-harness/pull/146) | [paired-macro-f1](paired-macro-f1.md) |
+| 2026-12-15 | Compare proposed execution settings with a verified reference | [#145](https://github.com/taitran501/ai-harness/pull/145) | [research-change-review](research-change-review.md) |
+| 2026-12-15 | Verify holdouts, scoring, paired evidence and initial submission eligibility | [#144](https://github.com/taitran501/ai-harness/pull/144) | [scientific-evidence-integrity](scientific-evidence-integrity.md) |
+| 2026-12-12 | Open ASR / text-generation task scope: register `speech_recognition` + `text_generation` in `GENERIC_ALLOWED_METRICS` and `KNOWN_TASK_TYPES` so WER/CER/BLEU tasks run through the generic aggregate | [#144](https://github.com/taitran501/ai-harness/pull/144) | [asr-generation-task-scope](asr-generation-task-scope.md) |
 | 2026-12-12 | Test-suite slow setup: toolchain workspace copies only harness+tools, not the whole repo | [#143](https://github.com/taitran501/ai-harness/pull/143) | [test-suite-slow-setup](test-suite-slow-setup.md) |
 | 2026-12-12 | Split bridge action handlers by domain and extract HUD/parameter helpers without changing behavior | [#141](https://github.com/taitran501/ai-harness/pull/141) | [split-bridge-layer](split-bridge-layer.md) |
 | 2026-12-12 | Versioning hygiene: single-source `__version__` in harness, dynamic version in pyproject | [#139](https://github.com/taitran501/ai-harness/pull/139) | [versioning-hygiene](versioning-hygiene.md) |
