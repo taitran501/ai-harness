@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-15 | Batch fixed-class F1 resampling and bound the evaluation cache | Pending | [efficient-paired-resampling](efficient-paired-resampling.md) |
 | 2026-12-15 | Use verified comparison history to prioritize research | Pending | [research-planning-history](research-planning-history.md) |
 | 2026-12-15 | Verify preregistered configuration changes before reserving comparisons | [#148](https://github.com/taitran501/ai-harness/pull/148) | [intervention-verification](intervention-verification.md) |
 | 2026-12-15 | Review verified mechanism reuse and repeated parameter trials before compute | [#147](https://github.com/taitran501/ai-harness/pull/147) | [research-novelty-review](research-novelty-review.md) |
