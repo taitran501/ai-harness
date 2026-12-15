@@ -105,7 +105,7 @@ class ResearchContinuity(unittest.TestCase):
         self.assertEqual(tuned["change_review"], {
             "source": "latest_same_family", "status": "compared", "reference_exp_id": "first",
             "kind": "model_params_only", "axes": ["model"], "changed_paths": ["model.params.C"],
-            "changed_count": 1})
+            "changed_count": 1, "potential_confounders": False})
         self.full("second", .9, c=2)
         repeated = config("renamed", 1.0)
         repeated["experiment"]["hypothesis"] = "Another narrative"

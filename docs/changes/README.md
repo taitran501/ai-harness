@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-15 | Verify preregistered configuration changes before reserving comparisons | Pending | [intervention-verification](intervention-verification.md) |
 | 2026-12-15 | Review verified mechanism reuse and repeated parameter trials before compute | Pending | [research-novelty-review](research-novelty-review.md) |
 | 2026-12-15 | Speed up paired macro-F1 bootstrap with fixed classes | Pending | [paired-macro-f1](paired-macro-f1.md) |
 | 2026-12-15 | Compare proposed execution settings with a verified reference | Pending | [research-change-review](research-change-review.md) |

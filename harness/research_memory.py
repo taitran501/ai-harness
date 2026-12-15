@@ -21,6 +21,7 @@ import yaml
 
 from harness.artifacts import contract_identity, digest, validate_run
 from harness.io_utils import atomic_write_text
+from harness.intervention import assess_intervention, changed_settings, normalized_execution
 from harness.research_novelty import mechanism_id as normalize_mechanism_id, novelty_review, repeat_signatures
 from harness.state_store import transaction, workspace_lock, read_json_state, StateIntegrityError
 
@@ -781,40 +782,7 @@ class ResearchMemory:
 
     def _execution_config(self, cfg):
         """Share the exact fingerprint normalization with the advisory diff."""
-        base_path = self.root / "configs" / "base.yaml"
-        if not base_path.is_file():
-            base_path = Path(__file__).parent / "defaults" / "base.yaml"
-        if "resolved_runtime" in cfg:
-            # A completed runner config already contains its historical defaults.
-            # Do not inject today's new base settings into immutable old execution.
-            # Package defaults also normalize direct UniversalRunner API calls.
-            base_path = Path(__file__).parent / "defaults" / "base.yaml"
-        base = yaml.safe_load(base_path.read_text(encoding="utf-8")) or {}
-
-        def merge(left, right):
-            result = copy.deepcopy(left)
-            for key, value in right.items():
-                result[key] = merge(result[key], value) if (
-                    isinstance(value, dict) and isinstance(result.get(key), dict)
-                ) else copy.deepcopy(value)
-            return result
-
-        resolved = merge(base, cfg)
-        for key in ("experiment", "grounding", "assumption_register", "research", "resolved_runtime"):
-            resolved.pop(key, None)
-        resolved.setdefault("runtime", {})["seed"] = self.spec.resolve_seed(
-            resolved.get("runtime", {}).get("seed", 42))
-        # Leaderboard location is reporting, not the scientific intervention.
-        resolved.get("paths", {}).pop("leaderboard_path", None)
-        def normalize(value):
-            if isinstance(value, dict):
-                return {key: normalize(item) for key, item in value.items()}
-            if isinstance(value, list):
-                return [normalize(item) for item in value]
-            if isinstance(value, float) and value.is_integer():
-                return int(value)
-            return value
-        return normalize(resolved)
+        return normalized_execution(self.root, self.spec, cfg)
 
     @staticmethod
     def _narrative(cfg):
@@ -1040,9 +1008,12 @@ class ResearchMemory:
                 evidence_status="declared_insight")
 
     def plan_probe(self, *, insight_id, control, intervention, expected_observation,
-                   alternative_explanation, decision_rule, budget, stop_rule, session_id=None):
+                   alternative_explanation, decision_rule, budget, stop_rule, session_id=None,
+                   intervention_paths=None, confounder_review=None, ablation_plan=None):
         from harness.decision_rules import DecisionRuleV1, register_decision_rule
         structured = isinstance(decision_rule, (dict, DecisionRuleV1))
+        if not structured and any(v is not None for v in (intervention_paths, confounder_review, ablation_plan)):
+            raise ValueError("Intervention verification requires a structured decision rule")
         fields = {key: self._text(value, key) for key, value in {
             "control": control, "intervention": intervention, "expected_observation": expected_observation,
             "alternative_explanation": alternative_explanation,
@@ -1052,8 +1023,11 @@ class ResearchMemory:
             fields["empirical_status"] = insight.get("empirical_status", "hypothesis")
             fields["citation_admission"] = insight.get("citation_admission", {"admission": "not_applicable"})
             if structured:
-                registration = register_decision_rule(decision_rule, project=self.root, task_spec=self.spec, plugin=self.plugin)
+                registration = register_decision_rule(decision_rule, project=self.root, task_spec=self.spec,
+                    plugin=self.plugin, intervention_paths=intervention_paths,
+                    confounder_review=confounder_review, ablation_plan=ablation_plan)
                 fields.update(decision_rule=registration["rule"], registration=registration,
+                              intervention_contract=registration["intervention_contract"],
                               rule_id=registration["rule_id"], entry_schema_version=2, verification_status="preregistered")
             else:
                 fields.update(decision_rule=self._text(decision_rule, "decision_rule"), decision_rule_text=str(decision_rule),
@@ -1182,11 +1156,13 @@ class ResearchMemory:
         rule_id = (cfg.get("research") or {}).get("decision_rule_id")
         parent = cfg.get("experiment", {}).get("parent_id")
         expected = None
+        contract = None
         if rule_id:
             from harness.decision_rules import load_registration
             source = "registered_control"
             try:
                 registration = load_registration(self.root, rule_id)
+                contract = registration.get("intervention_contract")
                 control = registration["rule"]["control"]
                 expected = registration["control_evidence_sha256"]
                 if control["kind"] != "full_run" or not expected:
@@ -1220,24 +1196,11 @@ class ResearchMemory:
         if digest({"scope": self.scope, "execution": previous}) != reference["fingerprint"]:
             return {"source": source, "status": "unavailable"}
         return {"source": source, "status": "compared", "reference_exp_id": parent,
-                **self._execution_diff(previous, execution)}
+                **self._execution_diff(previous, execution, contract)}
 
     @staticmethod
-    def _execution_diff(previous, execution):
-        changed = []
-
-        def compare(before, after, path=()):
-            if isinstance(before, dict) and isinstance(after, dict):
-                for key in sorted(before.keys() | after.keys(), key=str):
-                    child = (*path, str(key))
-                    if key in before and key in after:
-                        compare(before[key], after[key], child)
-                    else:
-                        changed.append(child)
-            elif digest(before) != digest(after):
-                changed.append(path)
-
-        compare(previous, execution)
+    def _execution_diff(previous, execution, contract=None):
+        changed = changed_settings(previous, execution)
 
         def axis(path):
             if path == ("runtime", "seed"):
@@ -1257,7 +1220,9 @@ class ResearchMemory:
             kind = "multiple_axes"
         else:
             kind = "single_axis"
-        return {"kind": kind, "axes": [a[:60] for a in axes[:8]],
+        details = {"intervention": assess_intervention(contract, changed)} if contract is not None else {}
+        return {**details, "kind": kind, "axes": [a[:60] for a in axes[:8]],
+                "potential_confounders": len(changed) > 1,
                 "changed_paths": [".".join(p)[:120] for p in changed[:12]],
                 "changed_count": len(changed)}
 
@@ -1313,13 +1278,17 @@ class ResearchMemory:
             raise ValueError("revisit_reason must be text")
         reason = reason.strip()
         novelty = novelty_review(execution, fp, entries, runs, insight_id, reason)
+        change = self._change_review(cfg, execution, runs, fp)
+        execution_allowed = (not novelty["requires_revisit_reason"]
+                             and change.get("intervention", {}).get("allowed", True)
+                             and not (change["source"] == "registered_control" and change["status"] == "unavailable"))
         return {"fingerprint": fp, "exact_config_matches": exact[:8], "research_trace": trace_state,
                 "novelty": novelty,
-                "change_review": self._change_review(cfg, execution, runs, fp),
+                "change_review": change,
                 "related_approaches": neighbors[:8], "mechanism_matches": mechanism_matches[:5],
                 "citation_admission": citation_admission,
                 "revisit_reason": reason,
-                "allowed": (not exact or bool(reason)) and not (for_execution and novelty["requires_revisit_reason"]),
+                "allowed": (not exact or bool(reason)) and (not for_execution or execution_allowed),
                 "interpretation": "Exact means same declared execution config; related is lexical advisory only; "
                     "mechanism_matches lists earlier work on the same model family (advisory). "
                     "change_review describes config keys only. For multiple axes explain confounders "

@@ -125,6 +125,9 @@ Use `ai-harness-agent --project-root .`:
    budget, and decision/stop rules. Link `research.insight_id` in the config (or
    pass `insight_id` to the bridge action). Implement through
    `create_experiment` or `write_experiment_config`, then run smoke/full validation.
+   For a structured plan, copy the returned `id` and `rule_id` into
+   `research.probe_plan_id` and `research.decision_rule_id`. Include the
+   exact `intervention_paths` in the plan payload before running.
 5. Call `record_research_decision` with `outcome` (`supported`, `rejected`,
    `inconclusive`, `deferred`), `conclusion`, optional verified experiment IDs in
    `evidence`, and `next_action`. Linked decisions also require `insight_id` and
@@ -134,7 +137,34 @@ Use `ai-harness-agent --project-root .`:
    the thread; link a derived insight via `parent_insight_id`. Save enough context
    to resume without reconstructing the chat.
 
-Example action payloads for `--params`:
+### Verify an intervention against its registered control
+
+For a single loss change, add `"intervention_paths": ["model.params.loss"]`
+to the structured `plan_research_probe` payload. For a coordinated change
+use a fragment like the following with the existing decision rule.
+
+```json
+{
+  "intervention_paths": ["model.params.features", "model.params.loss"],
+  "ablation_plan": "Compare features alone and loss alone against the same control before attributing gains."
+}
+```
+
+Use the paths from `review_hypothesis` on the intended parent. Paths name
+individual settings even when a whole mapping is added. Escape literal dots
+with a backslash. Lists count as one setting. An empty array declares zero
+configuration changes. Without a declaration a new rule permits at most
+one changed setting and reports `undeclared`. Multiple settings require
+either a `confounder_review` explaining the coordinated change or an
+`ablation_plan`. Explanations are researcher statements.
+
+After linking the rule, check `change_review.intervention`. An unexpected or
+missing setting blocks full validation before a comparison slot is spent.
+Correct the config or register a new probe. A revisit reason cannot override
+the path check. Existing registrations created before this check retain
+their previous semantics.
+
+### Example action payloads for `--params`
 
 On PowerShell, save these objects to UTF-8 JSON files and use `--param-file` to
 avoid shell quoting ambiguity; see [runtime extensions](runtime_extensions.md).
