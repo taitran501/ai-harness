@@ -302,13 +302,24 @@ class ResearchContinuity(unittest.TestCase):
         cfg = config("new_result", 3)
         (self.root / "configs/new.yaml").write_text(yaml.safe_dump(cfg))
         session = bridge.start_session("Improve incumbent")
+        used = session.compute_usage["experiments_used"]
+        with patch.object(bridge, "_run_subprocess_safe") as runner:
+            session, blocked = bridge.execute_action("run_full_validation", params={"config_path": "configs/new.yaml"},
+                                                     session_id=session.session_id)
+            runner.assert_not_called()
+        self.assertIn("RESEARCH_REVISIT_REQUIRED", blocked.summary)
+        self.assertEqual(session.compute_usage["experiments_used"], used)
+        cfg["research"] = {"revisit_reason": "Measure the upper boundary of the planned penalty range"}
+        (self.root / "configs/new.yaml").write_text(yaml.safe_dump(cfg))
         def completed(*args, **kwargs):
             self.full("new_result", .85, 3)
             return True, 0, "Completed fixture", .01
         with patch.object(bridge, "_run_subprocess_safe", side_effect=completed):
             session, obs = bridge.execute_action("run_full_validation", params={"config_path": "configs/new.yaml"},
                                                  session_id=session.session_id)
-        self.assertEqual(obs.status, "SUCCESS")
+        self.assertEqual(obs.status, "SUCCESS", obs.summary)
+        self.assertEqual(obs.data["novelty"]["kind"], "parameter_sweep")
+        self.assertFalse(obs.data["novelty"]["requires_revisit_reason"])
         self.assertAlmostEqual(obs.data["incumbent_utility_gain"], -.05)
         self.assertEqual(session.consecutive_rejections, 1)
         duplicate = config("duplicate", 3)
