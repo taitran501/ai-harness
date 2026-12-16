@@ -1,7 +1,7 @@
 # Resolve the Claude Code guard hook from the project root
 
 - **Date**: 2026-12-17
-- **PR**: Pending
+- **PR**: [#162](https://github.com/taitran501/ai-harness/pull/162)
 - **Branch**: `fix/hook-project-dir`
 - **Status**: open
 - **Commits**: See branch history
