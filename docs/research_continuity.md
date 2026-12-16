@@ -195,6 +195,15 @@ raw, class-balanced logistic control. Use the built-in `baseline` or
 smoke test. The discovery workspace seals three-fold predictions and
 records the plan, evaluation and checkpoint for each comparison.
 
+If a discovery smoke test fails, inspect the error and the saved configuration.
+For a transient baseline failure run
+`python -m tools.live_research_trial scratch/digits retry-baseline`.
+For a failed proposal, repeat `propose` with a corrected proposal or another
+mechanism. The failed attempt remains in the execution history for diagnosis.
+The next config uses a suffix such as `exp001-retry1.yaml` and runs the smoke
+test again. Only full validation reserves a comparison slot. This path cannot
+retry a failed full run or reopen a closed selection.
+
 `confirm` validates the three comparisons and records the retrospective.
 Candidates must gain at least 0.005 macro-F1 and clear the multiplicity-adjusted
 one-sided bootstrap check. The highest qualifying gain wins, with experiment
