@@ -23,11 +23,13 @@ class ResearchActionsMixin:
         params,
         t0,
     ) -> ActionObservation:
-        if act in {"compare_experiments", "inspect_episode"}:
+        if act in {"compare_experiments", "inspect_episode", "check_regressions"}:
             from harness.episode_comparison import compare_experiments
+            from harness.regression_checks import check_regressions
             if act == "inspect_episode" and params.get("episode_id") is None:
                 raise ValueError("inspect_episode requires episode_id")
-            result = compare_experiments(self.project, self.task_spec, **params)
+            check = check_regressions if act == "check_regressions" else compare_experiments
+            result = check(self.project, self.task_spec, **params)
             return ActionObservation(call.step_index, act, "SUCCESS",
                                      f"Compared {result['matched']} verified validation IDs.",
                                      data=result, elapsed_seconds=round(time.time() - t0, 3))

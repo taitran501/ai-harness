@@ -639,8 +639,9 @@ def validate_remote_research_capsule(project, config_path, cfg):
 
 
 def paired_metric_bootstrap(truth, candidate, control, scorer, *, direction="maximize", confidence_level=.95,
-                            max_comparisons=1, resamples=10000, seed=42, groups=None, strata=None):
-    """One-sided paired metric bootstrap, bounded memory, deterministic RNG.
+                            max_comparisons=1, resamples=10000, seed=42, groups=None, strata=None,
+                            two_sided=False):
+    """Paired metric bootstrap with a one-sided lower bound by default.
 
     scorer(truth, predictions, sampled_indices) recomputes the actual metric.
     Whole groups are sampled together; stratification applies only to IID rows.
@@ -694,10 +695,11 @@ def paired_metric_bootstrap(truth, candidate, control, scorer, *, direction="max
                 gains.append(gain)
             except (ValueError, KeyError, IndexError, ZeroDivisionError):
                 invalid += 1
-    alpha = (1 - confidence_level) / max_comparisons
+    alpha = (1 - confidence_level) / max_comparisons / (2 if two_sided else 1)
     return dict(method="paired_bootstrap", unit="group" if groups is not None else "row", units=len(units) if units is not None else n,
                 resamples=resamples, seed=seed, alpha=alpha, lower_bound=float(np.quantile(gains, alpha)) if gains else None,
-                upper_bound=None, invalid_resamples=invalid)
+                upper_bound=float(np.quantile(gains, 1 - alpha)) if two_sided and gains else None,
+                invalid_resamples=invalid)
 
 
 def _prepare_f1(task_spec, candidate, control):
