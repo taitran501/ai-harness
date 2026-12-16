@@ -1,6 +1,8 @@
 """Regression tests for Colab dispatch, transport and probe isolation."""
 
 from pathlib import Path
+import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -203,6 +205,100 @@ class TestColabRunner(unittest.TestCase):
         artifact.write_bytes(b"x" * (1024 * 1024 - 3) + b"hf_testSecretValue")
         with self.assertRaisesRegex(RuntimeError, "result export aborted"):
             _verify_no_token(self.root, [artifact.name], "hf_testSecretValue")
+
+    def test_initial_validation_only_for_verified_first_root(self):
+        from harness.cloud_job_runner import CloudJob, CloudJobManager
+        root, _ = make_workspace(root_path=self.root)
+        manager = CloudJobManager(root)
+        exp_dir = manager.artifacts_dir / "exp000"
+        exp_dir.mkdir()
+        job = CloudJob("job_initial", "colab", "configs/exp000.yaml", "exp000",
+                       artifact_dir=str(exp_dir.relative_to(root)), log_file="test.log",
+                       artifact_identity_verified=True, auto_sync=False)
+        (exp_dir / "oof_predictions.csv").touch()
+
+        def seal(**fields):
+            experiment = {"id": job.exp_id, "branch": "baseline", "parent_id": None, **fields}
+            content = yaml.safe_dump({"experiment": experiment}).encode()
+            (exp_dir / "run_config.yaml").write_bytes(content)
+            manifest = {"files": {"run_config.yaml": hashlib.sha256(content).hexdigest()}}
+            (exp_dir / "artifact_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        for fields in ({"parent_id": "previous"}, {"branch": "feat"}, {"id": "different"}):
+            seal(**fields)
+            self.assertFalse(manager._initial_validation(job, exp_dir))
+        seal()
+        with patch("harness.cloud_job_runner.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "", "")) as audit:
+            manager._handle_post_run(job)
+            self.assertIn("--allow-initial", audit.call_args.args[0])
+            self.assertIn("validation", audit.call_args.args[0])
+            self.assertNotIn("Meaningful effect", (root / "test.log").read_text(encoding="utf-8"))
+            job.baseline_csv = "missing.csv"
+            manager._handle_post_run(job)
+            self.assertNotIn("--allow-initial", audit.call_args.args[0])
+            self.assertIn("--baseline", audit.call_args.args[0])
+        job.baseline_csv = None
+        job.artifact_identity_verified = False
+        self.assertFalse(manager._initial_validation(job, exp_dir))
+        job.artifact_identity_verified = True
+        (exp_dir / "run_config.yaml").write_bytes(b"changed")
+        self.assertFalse(manager._initial_validation(job, exp_dir))
+        seal()
+        other = manager.artifacts_dir / "previous"
+        other.mkdir()
+        (other / "artifact_manifest.json").touch()
+        self.assertFalse(manager._initial_validation(job, exp_dir))
+
+    def test_generated_skill_covers_agent_dispatch_and_result_checks(self):
+        from harness.skill_injector import generate_skill_content
+        content = generate_skill_content({"execution": {"backend": "colab", "locked": True}})
+        for command in ("cloud preflight --provider colab", "cloud consent --provider colab",
+                        "run_smoke_test", "run_full_validation", "--gpu CPU", "wait_cloud_job",
+                        "inspect_cloud_job", "job.artifact_identity_verified", "job.log_file"):
+            self.assertIn(command, content)
+
+    def test_worker_failure_survives_agent_restart(self):
+        from harness.cloud_job_runner import CloudJob, CloudJobManager
+        root, _ = make_workspace(root_path=self.root)
+        project = HarnessProject.discover(root)
+        context = {
+            "project": project, "exp_id": "exp001", "task_id": project.task_id, "config_sha256": "sha",
+            "config_rel": "configs/exp001.yaml", "cfg": {},
+            "fingerprint": {"fingerprint": "data"}, "model_resource_plan": SimpleNamespace(required_sources=[]),
+            "runtime": {"core": {"version": "1"}, "plugin": {"id": "default"}},
+        }
+        for command, phase in (("new", "provisioning"), ("upload", "upload"),
+                               ("exec", "execution"), ("download", "download")):
+            job = CloudJob(f"job_{command}", "colab", context["config_rel"], "exp001",
+                           task_id=project.manifest["task_id"], config_sha256="sha", status="RUNNING")
+            CloudJobManager(root)._persist_job(job)
+            calls = []
+
+            def fail(argv, **kwargs):
+                calls.append(argv)
+                if argv[1] == command:
+                    raise subprocess.CalledProcessError(7, argv, stderr="private provider output")
+
+            with (
+                self.subTest(command=command),
+                patch("harness.cloud_runner._prepare_remote_run", return_value=context),
+                patch("harness.colab_runner._stage_bundle", return_value=Path("staged.zip")),
+                patch("harness.colab_runner.shutil.which", return_value="colab"),
+                patch("harness.colab_runner._file_sha256", return_value="sha"),
+                patch("harness.colab_runner.subprocess.run", side_effect=fail),
+                patch("harness.decision_rules.prepare_remote_research"),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                run_via_colab("exp001.yaml", job_id=job.job_id, gpu="CPU")
+            self.assertNotIn("--gpu", calls[0])
+            self.assertEqual(calls[-1][1], "stop")
+            restored = CloudJobManager(root).get_job(job.job_id)
+            self.assertEqual(restored["status"], "FAILED")
+            self.assertIn(f"Colab {phase} failed", restored["error_message"])
+            self.assertIn("exit code 7", restored["error_message"])
+            self.assertNotIn("private provider output", str(restored))
+            self.assertFalse(restored["artifact_identity_verified"])
 
     def test_failed_transfer_releases_session_and_never_publishes(self):
         project = SimpleNamespace(root=self.root, artifacts_dir=self.root / "artifacts")

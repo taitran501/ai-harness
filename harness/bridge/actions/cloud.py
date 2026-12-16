@@ -136,7 +136,10 @@ class CloudActionsMixin:
                 if job.get("status") not in {"FAILED", "CANCELLED"}
                 else "FAILED"
             ),
-            summary=f"Cloud job `{job_id}` is {job.get('status')}; artifact identity verified={job.get('artifact_identity_verified', False)}.",
+            summary=(f"Cloud job `{job_id}` is {job.get('status')}. "
+                     f"Artifact identity verified={job.get('artifact_identity_verified', False)}. "
+                     f"Validation audit passed={job.get('audit_passed')}."
+                     + (" Inspect the job log before using this result." if job.get("audit_passed") is False else "")),
             artifact_path=job.get("artifact_dir"),
             data={"job": job, **artifact_data},
             elapsed_seconds=round(time.time() - t0, 3),

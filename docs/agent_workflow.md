@@ -138,6 +138,41 @@ research and validation active; see the [competition research protocol](competit
 
 ---
 
+### Run and monitor Colab from the agent CLI
+
+Use an attached workspace, an active agent session and an authenticated
+Colab CLI. From the workspace root, check the provider and config first.
+
+```bash
+ai-harness cloud preflight --provider colab --config configs/exp000.yaml
+```
+
+Review the data fingerprint and task code before upload. Only with explicit
+permission for that data, run `ai-harness cloud consent --provider colab --confirm-upload`
+and repeat preflight. For a task configured for Colab, the following example
+uses a local smoke test and one CPU session for full validation.
+
+```bash
+ai-harness-agent act --action run_smoke_test --config-path configs/exp000.yaml
+ai-harness-agent act --action run_full_validation --config-path configs/exp000.yaml --gpu CPU
+ai-harness-agent act --action wait_cloud_job --job-id <job_id> --timeout-seconds 1800
+ai-harness-agent act --action inspect_cloud_job --job-id <job_id>
+```
+
+For an unlocked task with another default, add `--backend colab` to
+`run_full_validation`. Omitting `--gpu` on Colab requests L4. Keep the host
+worker running. The harness owns session provisioning, staging, execution,
+download, cleanup and verification. Built-in models need no notebook or
+provider script. Custom training logic still belongs in the task.
+
+Use the harness job ID from `observation.data.job_id`. Dispatch success
+means the job started. After waiting, check `observation.data.job` for
+`status=COMPLETED`, `artifact_identity_verified=true` and the separate
+`audit_passed` result. If still running, wait again. If failed, inspect
+`error_message` and the workspace-relative `log_file` before retrying.
+A verified first root baseline can pass validation without a comparison.
+This establishes neither a gain nor submission permission.
+
 ### Binary threshold recommendations
 
 `optimize_threshold --exp-id <exp> --metric f1` reads a verified completed full
