@@ -1013,6 +1013,15 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
                 validate_prediction_batch(self.task_spec, batch, expected_ids=test_df[id_col], purpose="test")
             final_test_pred = {"ids": test_df[id_col].tolist()}
             for target, st in self.task_spec.subtasks.items():
+                if st.task_type == "interactive_agent":
+                    from harness.structured_predictions import canonical_episode
+
+                    if len(fold_test_preds) != 1:
+                        raise PredictionContractError("Provide one task-aggregated interactive test prediction per ID")
+                    batch = fold_test_preds[0]
+                    values = batch.get("pred_" + target, batch.get(target))
+                    final_test_pred["pred_" + target] = [canonical_episode(v) for v in values]
+                    continue
                 class_order = None
                 orders = [
                     (json.loads(f["classes_" + target]) if isinstance(f.get("classes_" + target), str) else f.get("classes_" + target))
@@ -1144,6 +1153,7 @@ class UniversalRunner(RunDataMixin, RunPipelineMixin):
         shutil.rmtree(staging_dir)
         if self.run_kind == "full":
             journal = TreeJournal(
+                project_root=self.project_root,
                 journal_path=self.artifacts_dir / "journal.json",
                 artifacts_dir=self.artifacts_dir,
                 task_spec=self.task_spec,

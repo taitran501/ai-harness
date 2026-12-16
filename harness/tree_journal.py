@@ -113,10 +113,12 @@ class TreeJournal:
         journal_path: Optional[str | Path] = None,
         artifacts_dir: Optional[str | Path] = None,
         task_plugin=None,
+        project_root: Optional[str | Path] = None,
     ):
         from harness.project import HarnessProject
 
-        project = HarnessProject.discover()
+        project = HarnessProject.discover(project_root)
+        self.project_root = project.root
         path = journal_path or storage_path or (project.artifacts_dir / "journal.json")
         self.storage_path = Path(path)
         self.artifacts_dir = (
@@ -226,7 +228,7 @@ class TreeJournal:
                 if not node.artifact_dir:
                     raise ValueError("Missing artifact_dir")
                 validate_run(node.artifact_dir, task_spec=self.task_spec, plugin=self.task_plugin,
-                             expected={"exp_id": node.id})
+                             expected={"exp_id": node.id}, project_root=self.project_root)
             except (ValueError, OSError, KeyError, TypeError, UnicodeError, yaml.YAMLError):
                 node.verified = node.eligible = False
                 node.status = "LEGACY_UNVERIFIED"
@@ -295,7 +297,8 @@ class TreeJournal:
         cfg_path = directory / "run_config.yaml"
         cfg = _read_run_mapping(cfg_path, yaml_format=True) if cfg_path.is_file() else {}
         try:
-            manifest = validate_run(directory, task_spec=self.task_spec,plugin=self.task_plugin)
+            manifest = validate_run(directory, task_spec=self.task_spec, plugin=self.task_plugin,
+                                    project_root=self.project_root)
             verified = True
         except (ValueError, KeyError, OSError, TypeError, UnicodeError, yaml.YAMLError):
             verified = False

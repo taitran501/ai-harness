@@ -23,6 +23,14 @@ class ResearchActionsMixin:
         params,
         t0,
     ) -> ActionObservation:
+        if act in {"compare_experiments", "inspect_episode"}:
+            from harness.episode_comparison import compare_experiments
+            if act == "inspect_episode" and params.get("episode_id") is None:
+                raise ValueError("inspect_episode requires episode_id")
+            result = compare_experiments(self.project, self.task_spec, **params)
+            return ActionObservation(call.step_index, act, "SUCCESS",
+                                     f"Compared {result['matched']} verified validation IDs.",
+                                     data=result, elapsed_seconds=round(time.time() - t0, 3))
         memory = self._research_memory()
         if act == "record_macro_review":
             from harness.macro_research import record_macro_review

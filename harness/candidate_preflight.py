@@ -159,7 +159,7 @@ def _citation_dependencies_from_lineage(project: HarnessProject, prediction_path
             task_spec = load_active_task_spec(project.task_config_path)
             context = TaskPluginContext(project.root, project.task_config_path, task_spec, project.plugin_id or "default")
             plugin = load_task_plugin(project.plugin_id, context)
-            validate_run(folder, task_spec, plugin=plugin)
+            validate_run(folder, task_spec, plugin=plugin, project_root=project.root)
             return _dependencies_from_config_paths([folder / "run_config.yaml"], claim_out)
         folder = folder.parent
     raise ValueError("CITATION_LINEAGE_UNRESOLVED: prediction file is under artifacts but has no sealed run/candidate manifest")
@@ -190,7 +190,8 @@ def _source_model_manifest(project: HarnessProject, exp_id: str, spec: Any) -> D
         project.root, project.task_config_path, spec, project.plugin_id or "default"
     )
     plugin = load_task_plugin(project.plugin_id, context)
-    manifest = validate_run(run_dir, task_spec=spec, plugin=plugin, expected={"exp_id": exp_id})
+    manifest = validate_run(run_dir, task_spec=spec, plugin=plugin, expected={"exp_id": exp_id},
+                            project_root=project.root)
     source = dict(manifest)
     manifest_path = run_dir / "artifact_manifest.json"
     source["source_manifest_digest"] = sha256(manifest_path)

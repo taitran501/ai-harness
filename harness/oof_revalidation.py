@@ -54,7 +54,7 @@ def is_evidence_file(name: str) -> bool:
     return name in _EVIDENCE_FILES
 
 
-def load_evidence_frame(run_dir: Path) -> Optional[pd.DataFrame]:
+def load_evidence_frame(run_dir: Path, **csv_options) -> Optional[pd.DataFrame]:
     """Load the run's prediction evidence: OOF first, predictions.csv fallback.
 
     Returns None when neither file exists (the run is then not verifiable).
@@ -62,15 +62,26 @@ def load_evidence_frame(run_dir: Path) -> Optional[pd.DataFrame]:
     for name in ("oof_predictions.csv", "predictions.csv"):
         path = run_dir / name
         if path.is_file():
-            return pd.read_csv(path)
+            return pd.read_csv(path, **csv_options)
     return None
 
 
-def load_truth_frame(run_dir: Path) -> Optional[pd.DataFrame]:
+def load_truth_frame(run_dir: Path, **csv_options) -> Optional[pd.DataFrame]:
     path = run_dir / "evaluation_truth.csv"
     if not path.is_file():
         return None
-    return pd.read_csv(path)
+    return pd.read_csv(path, **csv_options)
+
+
+def evidence_csv_options(directory, manifest, id_column):
+    """Use the sealed validation ID type to preserve e.g. '01', '1' and 'NA'."""
+    name = "validation_partitions.json"
+    if name in manifest.get("files", {}):
+        scope = json.loads((directory / name).read_text(encoding="utf-8"))
+        for part in scope["partitions"]:
+            if part["validation_ids"] and isinstance(part["validation_ids"][0], str):
+                return {"converters": {id_column: str}}
+    return {}
 
 
 def build_variant_predictions(selected: pd.DataFrame, task_spec: Any) -> Dict[str, Any]:
@@ -171,6 +182,8 @@ def rederive_primary_score(
     task_spec: Any,
     plugin: Any,
     plugin_context: Any,
+    csv_options=None,
+    include_episode_scores=False,
 ) -> Dict[str, Any]:
     """Recompute the primary score from on-disk evidence for one run.
 
@@ -207,8 +220,8 @@ def rederive_primary_score(
     report["recorded"] = recorded
     selection = metrics.get("selection_variant")
 
-    oof = load_evidence_frame(run_dir)
-    truth = load_truth_frame(run_dir)
+    oof = load_evidence_frame(run_dir, **(csv_options or {}))
+    truth = load_truth_frame(run_dir, **(csv_options or {}))
     if oof is None:
         report["detail"] = "no oof_predictions.csv or predictions.csv on disk"
         return report
@@ -282,6 +295,8 @@ def rederive_primary_score(
     tol = max(1e-9, SCORE_REL_TOL * max(abs(float(recorded)), 1.0))
     if abs(float(recorded) - float(recomputed)) <= tol:
         report["ok"] = True
+        if include_episode_scores:
+            report["episode_scores"] = variants[target].get("episode_scores")
         report["detail"] = "recorded and recomputed primary scores agree"
     else:
         report["ok"] = False

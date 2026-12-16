@@ -19,6 +19,7 @@ Canonical context file for AI coding assistants (Antigravity, OpenAI Codex, Clau
 - **[docs/competition_research_protocol.md](docs/competition_research_protocol.md)** — Active-competition objective tracking, orthogonal exploration, quota use, and endgame-only freezing.
 - **Antigravity skill** — Generated from `harness/skill_injector.py` into `.agents/skills/harness/SKILL.md` and the global skills directory; invoke `/harness` at competition start/resume, after results, and before candidate decisions. The Context HUD repeats the directive at those decision points.
 - **[docs/research_trace.md](docs/research_trace.md)** — Insight IDs, bounded probe plans, per-insight lessons, lineage, and resume triage.
+- **[docs/episode_comparison.md](docs/episode_comparison.md)** — Compare verified runs with `compare_experiments`, then inspect a validation ID with `inspect_episode`.
 - **[docs/changes/](docs/changes/README.md)** — Per-change documentation (one file per change/PR: why/what/approach/evidence/impact). The **active** change log — write a new file here for every framework-repo change, before committing.
 - **[docs/WORK_LOG.md](docs/WORK_LOG.md)** — Historical development journal (**ARCHIVED** 2026-10-17, read-only). New changes go to `docs/changes/`; do not append here.
 - **[docs/CORRECTNESS_CONTRACT.md](docs/CORRECTNESS_CONTRACT.md)** — Schema v2 rules, immutable runs, and verification gates.

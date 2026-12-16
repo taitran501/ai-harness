@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-16 | Compare sealed runs and inspect individual validation episodes | Pending | [episode-comparison](episode-comparison.md) |
 | 2026-12-16 | Attach interactive tasks and compare structured predictions | Pending | [interactive-preflight](interactive-preflight.md) |
 | 2026-12-16 | Start from a read-only competition inventory and review task setup | Pending | [workspace-onboarding](workspace-onboarding.md) |
 | 2026-12-16 | Align experiment counts, approval guidance and baseline comparisons | Pending | [verified-monitoring](verified-monitoring.md) |
