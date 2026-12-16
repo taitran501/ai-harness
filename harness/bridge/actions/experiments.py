@@ -791,6 +791,8 @@ class ExperimentsActionsMixin:
             detail_scores = {"composite_score": comp_score}
 
         delta, comparison = baseline_delta(pool, comp_score, self.task_spec.direction)
+        if pool.get("baseline_id") == exp_id:
+            delta, comparison = None, "baseline run, no independent comparison"
         min_imp = self._get_spec_min_improvement(session)
         verified_runs = self._research_memory().sync()
         current = next((r for r in verified_runs if r["exp_id"] == exp_id), None)

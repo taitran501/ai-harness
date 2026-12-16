@@ -259,7 +259,7 @@ def _parse_json_arg(raw: str | None) -> Dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Antigravity <-> AI Harness Bidirectional Context & Action Bridge CLI",
+        description="AI-Harness context and action bridge for coding agents",
         allow_abbrev=False,
     )
     parser.add_argument("--project-root", default=None, help="Competition workspace root")
@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # 1. context
-    ctx_p = subparsers.add_parser("context", help="Generate compressed Context Packet for Antigravity in IDE")
+    ctx_p = subparsers.add_parser("context", help="Read the competition state and next permitted actions")
     ctx_p.add_argument("--session-id", default=None, help="Optional session ID to inspect")
     ctx_p.add_argument(
         "--format",
@@ -380,6 +380,18 @@ def main(argv: list[str] | None = None) -> int:
                 print("\nRun 'ai-harness-agent schema --action <name>' or 'ai-harness-agent act --action <name> --help' for details.")
         return 0
 
+    if args.command in {"context", "start-session"} and not args.task_config:
+        from harness.onboarding import is_framework
+        from harness.project import MANIFEST_RELATIVE_PATH
+
+        root = Path(args.project_root or os.environ.get("HARNESS_PROJECT_ROOT") or ".").expanduser().resolve()
+        has_config = (root / "configs/task.yaml").is_file() or (
+            not args.project_root and os.environ.get("HARNESS_TASK_CONFIG")
+        )
+        if not (root / MANIFEST_RELATIVE_PATH).is_file() and (is_framework(root) or not has_config):
+            print(json.dumps({"status": "WORKSPACE_REQUIRED", "project_root": str(root),
+                              "next_action": "Run ai-harness onboard --project-root <competition-dir> first."}))
+            return 2
     project = HarnessProject.discover(args.project_root, args.task_config)
     from harness.toolchain import ensure_pinned_toolchain
 

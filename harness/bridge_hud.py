@@ -122,6 +122,9 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
         permitted.append(f"Review with {inspect}. Request user approval via "
                          f"ai-harness-agent act --action {review.lower()}. "
                          "PAUSED_FOR_APPROVAL means wait.")
+    elif not frozen and review == "ESTABLISH_VERIFIED_BASELINE":
+        permitted.append("Review the baseline config. Run ai-harness-agent act --action run_smoke_test "
+                         "--config-path <baseline.yaml> before authorized run_full_validation.")
     elif not frozen and review == "LOCK_BASELINE_ANCHOR":
         baseline = (hud.get("what_is_current_best") or {}).get("baseline") or {}
         if baseline.get("id"):
@@ -138,7 +141,7 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
                 ("Verified incumbent and metrics", incumbent_text, 400),
                 ("Latest probe / unresolved result", "\n".join(latest) or "No unresolved result or latest probe recorded.", 800),
                 ("Next permitted actions", "\n".join(permitted), 500)]
-    title = "# ANTIGRAVITY <-> HARNESS CONTEXT PACKET\n"
+    title = "# AI-HARNESS CONTEXT PACKET\n"
     parts = [title]
     for heading, body, budget in sections:
         parts.append(f"## {heading}\n{clip(body, budget)}\n")

@@ -58,28 +58,39 @@ ai-harness phase record --phase experiment --response-file response.md
 
 ---
 
-## 3. Onboarding a New Competition
+## 3. Onboarding a competition
 
-There are two primary ways to configure a task workspace:
+Work in the competition directory. Start with `ai-harness onboard`. It reads the inventory without executing a training script, attaching, updating host settings, or contacting a provider. A framework checkout points you back to the competition directory. An attached project points you to `ai-harness-agent context`. Resume with the verified section of RESEARCH_PROGRESS.md before starting another experiment.
 
-### Method A: Autonomous Bootstrapping
-When given an unconfigured dataset directory and basic competition notes:
-1. Provide competition details in `docs/TASK.md` (or pass a URL/description).
-2. Run the bootstrapper:
-   ```bash
-   ai-harness-bootstrap --project-root . --dataset dataset/ --context docs/TASK.md
-   ```
-   This generates `configs/task.yaml`, `splits/fold_assignments.tsv`, and an initial baseline config `configs/exp000_baseline.yaml`.
+### Observe a project
 
-### Method B: Declarative Attachment with a Task Plugin
-When using a dedicated competition adapter package:
-```bash
-# List available adapter plugins
-ai-harness plugins
+For a monitoring request, start with `ai-harness onboard --mode observe`. For ongoing observation, use `ai-harness onboard --mode observe --watch 10`. It writes one JSON line initially and another on changes, polling every ten seconds until interrupted. A producer can replace a partial JSON file on its next write. The next snapshot reflects the new file.
 
-# Attach the harness to the workspace
-ai-harness attach --project-root . --task-config configs/task.yaml --plugin <plugin_id>
-```
+The observer looks for `metrics.json` under outputs, results and runs, or one directory specified by `--metrics-dir`. It checks the directory itself and the next two levels, up to 100 files. Each file contributes at most 32 scalar numeric values from its top level or its metrics object. Oversized files above 256 KiB and malformed JSON have an issue field. These observations have source paths and unverified status. They cannot establish a baseline, consume experiment budget, or support promotion. Use `ai-harness status --no-cloud` for managed run health and `ai-harness import-artifacts --scan` for existing sealed artifacts.
+
+### Integrate existing code
+
+Run `ai-harness onboard --mode integrate`. Treat discovered scripts and the config fragment as candidates for inspection. Check the [script interface](#custom-script-and-pipeline-scope), including `--exp-dir`, `--config`, validation IDs and the expected OOF columns. An arbitrary script may require changes before it can run under the adapter. Preserve the original data and fold assignments. A script can be reused directly when it already meets the interface.
+
+Review the existing task with `ai-harness validate-task --config configs/task.yaml` and compare against the official metric and split requirements. Use `ai-harness plugins` to check installed task plugins. Then run `ai-harness attach --local-only --task-config configs/task.yaml`, adding `--plugin <plugin_id>` when required. The local-only path leaves existing files intact, including agent instructions, and reports preserved paths. Read the generated .agents/rules/harness.md or .agents/skills/harness/SKILL.md explicitly when the project keeps its own AGENTS.md. Review existing guidance for drift.
+
+### Bootstrap a new task
+
+1. Extract data into a dedicated directory with a single training table and optional test and sample submission tables. Read the rules and write the [structured local description](../README.md#initialize-from-extracted-data). Supply **Primary Metric** explicitly. Include **Group Column** where examples from the same group must stay together, and **Optimization Direction** when useful. The context argument is a file path. The agent is responsible for reading any URL and interpreting prose.
+2. Run `ai-harness onboard --mode bootstrap --dataset dataset --context docs/TASK.md`. Review the proposed fields, sources, folds, files to create and preserved paths. A missing or inconsistent contract returns REVIEW_REQUIRED and exit code 2. No managed files are published by this preview.
+3. For supported single-target classification or regression, run `ai-harness-bootstrap --project-root . --dataset dataset --context docs/TASK.md` after reviewing the proposal. This creates the task, baseline, split map, manifest, local prompts and guidance. If the inputs changed, preview again. Existing task, baseline, split or manifest files stop creation. Use an explicit [task contract](TASK_SPEC_TEMPLATE.md) for time-based validation, multi-target output, custom mapping or a dedicated plugin.
+
+### Review and approval
+
+A generated config is a draft. A successful validate-task checks its structure. The agent must compare the actual task, validation and output requirements to the competition rules.
+
+1. Run `ai-harness-agent context` and, only if needed, `ai-harness-agent start-session --goal "Review and establish a baseline" --max-experiments 1`.
+2. Run `ai-harness validate-task`. Review task and metric with the user, then request confirmation using `ai-harness-agent act --action confirm_task_spec`.
+3. Run `ai-harness-agent act --action inspect_data_readiness`, review the issues and split assumptions, then use `ai-harness-agent act --action confirm_data_risks`.
+4. Run `ai-harness-agent act --action run_smoke_test --config-path configs/exp000_baseline.yaml` for the proposed baseline. On success, check backend, budget and consent before using `run_full_validation` with the same config.
+5. Review the verified full result. When the result is appropriate as a reference, use `ai-harness-agent act --action establish_baseline_anchor --baseline-id exp000_baseline`. For an existing pipeline substitute its actual config path and experiment ID.
+
+At **each** pause, stop. A Bridge action with `observation.status=PAUSED_FOR_APPROVAL` returns exit code 2. Ask the user about the specific action. Resume only after permission with `ai-harness-agent approve --session-id <session-id>`. A usage error can also return 2, so automation must check the JSON status. A failed action returns 1. Never infer confirmation from session start, a valid task or a completed baseline run.
 
 ---
 
