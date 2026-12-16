@@ -1,0 +1,16 @@
+{
+  "family_id": "ensemble",
+  "mechanism_id": "bagged_pixel_splits",
+  "observation": "The raw logistic control made 56 OOF errors. Digits 2, 8 and 9 were each mistaken for 1 three times.",
+  "mechanism": "Averaging randomized trees can distinguish conjunctions of active pixels that a linear boundary misses.",
+  "intervention": "Replace logistic regression with the built-in random forest, retaining raw intensities and balanced class weights.",
+  "alternative": "Random splits could allocate too little capacity to distinguish rare stroke patterns.",
+  "path": "model.name",
+  "model": {
+    "name": "random_forest",
+    "params": {
+      "class_weight": "balanced",
+      "transform": "passthrough"
+    }
+  }
+}

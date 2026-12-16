@@ -345,8 +345,10 @@ def attach_project(
     task_config: Path | str = DEFAULT_TASK_CONFIG,
     plugin_id: Optional[str] = None,
     force: bool = False,
+    *,
+    install_global: bool = True,
 ) -> Dict[str, Any]:
-    """Attach an installed harness to a task project and add an agent skill."""
+    """Attach a task, optionally leaving the user's global skills untouched."""
     root = Path(project_root).expanduser().resolve()
     task_path = Path(task_config).expanduser()
     if not task_path.is_absolute():
@@ -426,10 +428,11 @@ def attach_project(
     try:
         from harness.skill_injector import inject_skill_file, install_global_skills
         skill_path = inject_skill_file(config_path=task_path)
-        try:
-            install_global_skills(task_config=task_data)
-        except Exception:
-            pass
+        if install_global:
+            try:
+                install_global_skills(task_config=task_data)
+            except Exception:
+                pass
     finally:
         if prev_root_env is None:
             _os.environ.pop("HARNESS_PROJECT_ROOT", None)

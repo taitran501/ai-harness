@@ -41,6 +41,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -361,7 +362,11 @@ def main(argv: list[str]) -> int:
 
     t0 = time.time()
     runner = unittest.TextTestRunner(verbosity=1)
-    result = runner.run(build_suite(modules))
+    # Disposable attachments in the suite (and its subprocesses) must not
+    # replace the user's global skills with the last fixture's task.
+    with tempfile.TemporaryDirectory(prefix="aih-test-skills-") as skills:
+        with patch.dict(os.environ, GEMINI_SKILLS_DIR=skills):
+            result = runner.run(build_suite(modules))
     elapsed = time.time() - t0
     print(f"\n{result.testsRun} tests in {elapsed:.1f}s — "
           f"{'OK' if result.wasSuccessful() else 'FAILED'}")

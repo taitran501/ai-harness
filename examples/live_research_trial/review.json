@@ -1,0 +1,12 @@
+{
+  "changes_since_last_review": "With a fixed raw logistic control, only the bagged trees cleared both discovery checks. Standardization fell short of the effect threshold. Uniform shrinkage increased the error count.",
+  "highest_priority_untouched": {
+    "family_id": "domain_signals",
+    "proposed_direction": "Local stroke continuity using neighboring pixel differences.",
+    "rationale": "The forest still confuses 4 with 7. Adjacent-pixel differences may reveal a missing crossbar.",
+    "source_ref": "exp001/diagnostics.json"
+  },
+  "next_probe_rationale": "A single derived stroke feature group would test a different mechanism from rescaling or penalizing individual pixels.",
+  "next_action": "Confirm the locked discovery choice once. Reserve any stroke probe for fresh data in a separate trial.",
+  "budget_limit": 1
+}

@@ -1,0 +1,18 @@
+{
+  "family_id": "optimization",
+  "mechanism_id": "global_weight_shrinkage",
+  "observation": "Per-pixel standardization reduced total errors by five but increased 8 to 1 errors from three to five. The linear controls still trail the forest.",
+  "mechanism": "Strong global L2 shrinkage can reduce unstable large coefficients while preserving relative pixel scales.",
+  "intervention": "Increase regularization a thousandfold by setting logistic C to 0.001 on the original raw inputs.",
+  "alternative": "The linear boundary may underfit curved digit shapes even when coefficient variance decreases.",
+  "revisit_reason": "The scaling round may have altered relative penalties across pixels. Isolate uniform shrinkage with no rescaling and no further C search.",
+  "path": "model.params.C",
+  "model": {
+    "name": "baseline",
+    "params": {
+      "class_weight": "balanced",
+      "transform": "passthrough",
+      "C": 0.001
+    }
+  }
+}
