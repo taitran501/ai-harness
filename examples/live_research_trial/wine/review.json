@@ -1,0 +1,12 @@
+{
+  "changes_since_last_review": "Wine scaling and the larger iteration budget showed positive gains with negative lower bounds. Forests missed the minimum effect.",
+  "highest_priority_untouched": {
+    "family_id": "architecture",
+    "proposed_direction": "Evaluate a nonlinear kernel classifier on fresh data.",
+    "rationale": "Class 1 errors persist after scaling and additional solver iterations.",
+    "source_ref": "exp003/diagnostics.json"
+  },
+  "next_probe_rationale": "A smooth nonlinear boundary would test a different assumption from scaling and tree splits.",
+  "next_action": "Close this trial and reserve one kernel probe for fresh data.",
+  "budget_limit": 1
+}

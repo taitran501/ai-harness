@@ -1,4 +1,4 @@
-"""Run a local Digits research trial with one agent-authored proposal per invocation.
+"""Run a local tabular research trial with one agent-authored proposal per invocation.
 
 Use python -m tools.live_research_trial from the framework checkout. The caller
 chooses the next intervention after reviewing the previous sealed OOF result.
@@ -6,11 +6,12 @@ chooses the next intervention after reviewing the previous sealed OOF result.
 from __future__ import annotations
 
 import argparse
+from io import StringIO
 import json
 from pathlib import Path
 
 import pandas as pd
-from sklearn.datasets import load_digits
+from sklearn.datasets import load_digits, load_iris, load_wine
 from sklearn.model_selection import StratifiedKFold, train_test_split
 import yaml
 
@@ -29,8 +30,18 @@ CONTROL = "exp000"
 BASE_MODEL = {"name": "baseline", "params": {"transform": "passthrough", "class_weight": "balanced"}}
 
 
-def split_digits():
-    features, labels = load_digits(return_X_y=True)
+DATASETS = {"digits": load_digits, "iris": load_iris, "wine": load_wine}
+
+
+def dataset_key(memory):
+    for key in DATASETS:
+        if memory.spec.name in {f"{key.title()} discovery", f"{key.title()} confirmation"}:
+            return key
+    raise ValueError("Unknown trial dataset")
+
+
+def split_dataset(dataset="digits"):
+    features, labels = DATASETS[dataset](return_X_y=True)
     frame = pd.DataFrame(features, columns=[f"x{i}" for i in range(features.shape[1])])
     frame["id"] = frame.index
     frame["label"] = labels
@@ -43,11 +54,11 @@ def split_digits():
     return train, dev
 
 
-def initialize(root, confirmation=False):
+def initialize(root, confirmation=False, *, dataset="digits"):
     root.mkdir(parents=True, exist_ok=False)
     (root / "configs").mkdir()
     (root / "dataset").mkdir()
-    train, dev = split_digits()
+    train, dev = split_dataset(dataset)
     train.to_csv(root / "dataset/train.csv", index=False)
     data = {"train_path": "dataset/train.csv", "id_column": "id", "target_column": "label"}
     validation = {"strategy": "kfold", "num_folds": 3}
@@ -57,11 +68,11 @@ def initialize(root, confirmation=False):
         validation = {"strategy": "holdout", "partition": "confirmation", "dev_split_name": "dev"}
     metric = {"task_type": "multiclass_classification", "primary_metric": "macro_f1", "direction": "maximize"}
     task = {
-        "name": "Digits confirmation" if confirmation else "Digits discovery",
+        "name": dataset.title() + (" confirmation" if confirmation else " discovery"),
         "modality": "tabular", **metric, "data_config": data, "validation": validation,
         "inputs": [{"name": "features", "type": "tabular",
                     "source_columns": [col for col in train if col.startswith("x")]}],
-        "subtasks": [{"id": "label", "column": "label", **metric, "classes": [str(i) for i in range(10)]}],
+        "subtasks": [{"id": "label", "column": "label", **metric, "classes": [str(i) for i in sorted(train.label.unique())]}],
         "submission_spec": {"audit_policy": {"max_comparisons": 1 if confirmation else HORIZON}},
     }
     task_path = root / "configs/task.yaml"
@@ -90,9 +101,9 @@ def execute(memory, experiment, model, links, partition):
         "validation": {"partition": partition}, "runtime": {"seed": SEED},
         "grounding": {"source_type": "verified_baseline", "source_id": "harness/models.py",
                       "verified_via": "local_registry",
-                      "retrieval_summary": "Built-in estimator on the same 64 numeric input columns."},
+                      "retrieval_summary": "Built-in estimator on the same numeric input columns."},
         "assumption_register": {
-            "known_facts": ["Digits has ten classes and 64 numeric features."],
+            "known_facts": ["The task declares numeric inputs and a multiclass label."],
             "assumptions": [experiment["hypothesis"]], "uncertainty_level": "medium",
             "verification_probe": "One local fold before the complete validation.",
         },
@@ -127,8 +138,8 @@ def execute(memory, experiment, model, links, partition):
 def baseline(memory, partition="oof"):
     experiment = {
         "id": CONTROL, "branch": "baseline", "parent_id": None,
-        "problem_addressed": "Measure errors on the fixed Digits partition.",
-        "hypothesis": "A linear decision boundary on the original intensities provides a reproducible control.",
+        "problem_addressed": "Measure errors on the fixed validation partition.",
+        "hypothesis": "A linear decision boundary on the original features provides a reproducible control.",
         "intervention": "Fit class-balanced logistic regression on unscaled numeric inputs.",
     }
     result = execute(memory, experiment, BASE_MODEL, {}, partition)
@@ -136,7 +147,7 @@ def baseline(memory, partition="oof"):
     return result
 
 
-def rule(partition):
+def rule(partition, dataset="digits"):
     return {
         "schema_version": 1, "kind": "superiority",
         "metric": {"scope": "primary", "subtask_id": None, "name": "macro_f1"},
@@ -147,7 +158,7 @@ def rule(partition):
                                   "same_scorer": True, "same_coverage": True},
         "uncertainty": {"method": "paired_bootstrap", "unit": "row", "unit_column": None,
                         "stratify_column": "label", "confidence_level": 0.95, "resamples": 10000, "seed": SEED},
-        "multiplicity": {"family_id": "digits", "method": "bonferroni_fixed_horizon",
+        "multiplicity": {"family_id": dataset, "method": "bonferroni_fixed_horizon",
                          "max_comparisons": HORIZON if partition == "oof" else 1},
     }
 
@@ -168,7 +179,7 @@ def compare(memory, exp_id, proposal, partition="oof"):
     plan = memory.plan_probe(
         insight_id=insight["id"], control=CONTROL, intervention=action,
         intervention_paths=[proposal["path"]], expected_observation=f"Gain at least {EFFECT} macro-F1.",
-        alternative_explanation=proposal["alternative"], decision_rule=rule(partition),
+        alternative_explanation=proposal["alternative"], decision_rule=rule(partition, dataset_key(memory)),
         budget="One smoke probe and one validation", stop_rule="Stop after one paired comparison.")
     links = {"insight_id": insight["id"], "probe_plan_id": plan["id"], "decision_rule_id": plan["rule_id"]}
     if proposal.get("revisit_reason"):
@@ -199,10 +210,10 @@ def discovery(root):
     if (root / "selection.json").exists():
         raise ValueError("The trial is closed")
     if not (root / "configs/task.yaml").is_file():
-        raise ValueError("Start a fresh Digits trial first")
+        raise ValueError("Start a fresh discovery trial first")
     memory = load_memory(root)
-    if memory.spec.name != "Digits discovery":
-        raise ValueError("Start a fresh Digits trial first")
+    if memory.spec.name != f"{dataset_key(memory).title()} discovery":
+        raise ValueError("Start a fresh discovery trial first")
     return memory
 
 
@@ -261,12 +272,14 @@ def confirm(root, review):
     winner = select(receipts)
     # Recreating the split with a different dataset or library version could
     # expose discovery rows in the holdout. Check the entire original frame.
-    train_hash = frame_hash(split_digits()[0])
+    dataset = dataset_key(memory)
+    train, _ = split_dataset(dataset)
+    train_hash = frame_hash(pd.read_csv(StringIO(train.to_csv(index=False))))
     for receipt, runs in pairs:
         control = runs["control"]
         if control["manifest"]["data_sha256"] != train_hash or control["cfg"]["model"] != BASE_MODEL:
             raise ValueError("The discovery data or control changed")
-        if load_registration(root, receipt["rule_id"])["rule"] != rule("oof"):
+        if load_registration(root, receipt["rule_id"])["rule"] != rule("oof", dataset):
             raise ValueError("The discovery rule changed")
     retrospective(root, review, insights, decisions, receipts)
     selection = {"selected": winner["candidate"]["id"] if winner else None,
@@ -288,7 +301,7 @@ def confirm(root, review):
         "revisit_reason": "Single independent confirmation of the locked OOF choice.",
         **{key: linked[key] for key in ("family_id", "mechanism_id", "mechanism")},
     }
-    holdout = initialize(root / "confirmation", confirmation=True)
+    holdout = initialize(root / "confirmation", confirmation=True, dataset=dataset)
     baseline(holdout, "confirmation")
     selection["confirmation"] = compare(holdout, selection["selected"], proposal, "confirmation")
     return selection
@@ -300,10 +313,13 @@ def main():
     parser.add_argument("action", choices=["start", "retry-baseline", "propose", "confirm"])
     parser.add_argument("--proposal", type=Path)
     parser.add_argument("--review", type=Path)
+    parser.add_argument("--dataset", choices=sorted(DATASETS), help="Only for start, defaults to digits")
     args = parser.parse_args()
+    if args.dataset and args.action != "start":
+        parser.error("Dataset is fixed at start")
     root = args.root.resolve()
     if args.action == "start":
-        result = baseline(initialize(root))
+        result = baseline(initialize(root, dataset=args.dataset or "digits"))
     elif args.action == "retry-baseline":
         result = retry_baseline(root)
     elif args.action == "confirm":

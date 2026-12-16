@@ -1,0 +1,18 @@
+{
+  "family_id": "optimization",
+  "mechanism_id": "solver_convergence",
+  "mechanism": "Giving the raw solver more iterations might separate a convergence artifact from a scaling effect.",
+  "intervention": "Raise only the raw logistic iteration cap from 500 to 5000.",
+  "alternative": "Extreme feature scales may still prevent convergence.",
+  "path": "model.params.max_iter",
+  "model": {
+    "name": "baseline",
+    "params": {
+      "class_weight": "balanced",
+      "transform": "passthrough",
+      "max_iter": 5000
+    }
+  },
+  "observation": "Scaling improved Wine by 0.02019 but the forest lost 0.00070. The raw linear solver hit the iteration cap.",
+  "revisit_reason": "Isolate solver_convergence under the same control and folds, with no parameter sweep."
+}
