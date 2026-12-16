@@ -1406,6 +1406,18 @@ class TestArtifactDriftSurfacing(unittest.TestCase):
         self.assertIn("1 drift-repairable", md)
         self.assertIn("repair --check", md)
 
+    def test_infrastructure_does_not_hide_or_inflate_unsealed_runs(self):
+        seal_into(self.artifacts / "exp001_ok", self.spec, 0.8)
+        for folder in (".publication-locks", ".run-reservations", ".running", "agent_runs",
+                       "agent_sessions", "policy_evidence", "probes", "submissions"):
+            (self.artifacts / folder).mkdir(exist_ok=True)
+        art = collect_status(project_root=str(self.root), include_cloud=False)["artifacts"]
+        self.assertEqual((art["runs_total"], art["verified"], art["unverifiable"]), (1, 1, 0))
+        (self.artifacts / "exp001_ok" / "artifact_manifest.json").unlink()
+        art = collect_status(project_root=str(self.root), include_cloud=False)["artifacts"]
+        self.assertEqual((art["runs_total"], art["verified"], art["unverifiable"]), (1, 0, 1))
+        self.assertIn("Missing artifact_manifest", art["broken"][0]["reason"])
+
     def test_mixed_verified_and_drifted(self):
         seal_into(self.artifacts / "exp001_ok", self.spec, 0.8)
         bad = seal_into(self.artifacts / "exp002_bad", self.spec, 0.8)

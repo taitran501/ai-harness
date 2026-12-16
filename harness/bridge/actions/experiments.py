@@ -15,6 +15,7 @@ from typing import Any, Dict
 
 import yaml
 
+from harness.bridge.comparison import baseline_delta
 from harness.bridge.params import parse_boolean
 from harness.bridge_common import ActionObservation
 from harness.grounding_gate import GroundingGate
@@ -780,11 +781,6 @@ class ExperimentsActionsMixin:
         # Reload TreeJournal and evaluate metrics
         journal.sync_from_artifacts(self.artifacts_dir)
         pool = self.comp_state.compute_candidate_pool(journal)
-        base_score = float(
-            pool.get("baseline_score")
-            or self.comp_state.spec.get("primary_metric_baseline")
-            or 0.0
-        )
         oof_path = self.artifacts_dir / exp_id / "oof_predictions.csv"
 
         if oof_path.exists():
@@ -794,11 +790,7 @@ class ExperimentsActionsMixin:
             comp_score = node.get_score() if node else 0.0
             detail_scores = {"composite_score": comp_score}
 
-        delta = round(
-            (comp_score - base_score)
-            * (1 if self.task_spec.direction == "maximize" else -1),
-            4,
-        )
+        delta, comparison = baseline_delta(pool, comp_score, self.task_spec.direction)
         min_imp = self._get_spec_min_improvement(session)
         verified_runs = self._research_memory().sync()
         current = next((r for r in verified_runs if r["exp_id"] == exp_id), None)
@@ -848,7 +840,7 @@ class ExperimentsActionsMixin:
             step_index=call.step_index,
             action=act,
             status="SUCCESS",
-            summary=f"Completed {validation_label} ({backend}) for '{exp_id}': Composite={comp_score:.4f} (Δ={delta:+.4f} vs baseline).",
+            summary=f"Completed {validation_label} ({backend}) for '{exp_id}': Composite={comp_score:.4f} ({comparison}).",
             composite_score=comp_score,
             metric_delta=delta,
             diagnostics_bottlenecks=bottlenecks,

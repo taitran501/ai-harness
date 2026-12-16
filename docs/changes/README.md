@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-16 | Align experiment counts, approval guidance and baseline comparisons | Pending | [verified-monitoring](verified-monitoring.md) |
 | 2026-12-16 | Default Colab jobs to T4 and preserve explicit accelerator choices | Pending | [colab-default-t4](colab-default-t4.md) |
 | 2026-12-16 | Verify agent-driven Colab execution and fix root baseline audit | [#155](https://github.com/taitran501/ai-harness/pull/155) | [colab-agent-handoff](colab-agent-handoff.md) |
 | 2026-12-16 | Exercise research decisions on Wine and Iris | Pending | [trial-datasets](trial-datasets.md) |

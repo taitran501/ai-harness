@@ -5,6 +5,29 @@ from harness.agent_bridge import _render_compact_context
 
 
 class ContextRenderingBudgetTests(unittest.TestCase):
+    def test_review_and_approval_follow_verified_state(self):
+        hud = {"where_am_i": {"total_experiments": 1},
+               "what_is_blocking_me": [{"code": "TASK_SPEC_REVIEW_REQUIRED"}],
+               "what_should_i_do_next": {"action_id": "CONFIRM_TASK_SPEC"}}
+        packet = {"competition_hud": hud, "research_memory": {"verified_run_count": 1}}
+        output = _render_compact_context(packet)
+        self.assertIn("Experiments: 1 / Verified full runs: 1", output)
+        self.assertNotIn("0 harness experiments", output)
+        self.assertIn("act --action confirm_task_spec", output)
+        self.assertNotIn("--user-approved", output)
+        packet["active_session"] = {"session_id": "session_a",
+                                    "pending_approval_action": {"action": "confirm_task_spec"}}
+        self.assertIn("approve --session-id session_a", _render_compact_context(packet))
+        self.assertNotIn("act --action confirm_task_spec", _render_compact_context(packet))
+
+    def test_missing_anchor_is_distinct_from_a_measured_zero(self):
+        from harness.bridge.comparison import baseline_delta
+        for direction, expected in (("maximize", .7), ("minimize", -.7)):
+            delta, message = baseline_delta({"baseline_score": None}, .7, direction)
+            self.assertIsNone(delta)
+            self.assertNotIn("Δ", message)
+            self.assertEqual(baseline_delta({"baseline_score": 0.0}, .7, direction)[0], expected)
+
     def test_adversarial_diagnostics_keep_sections_and_policy(self):
         huge = "🔥\ntraceback " * 100000
         packet = {"active_session": {"goal": huge, "status": "PAUSED_FOR_APPROVAL",
