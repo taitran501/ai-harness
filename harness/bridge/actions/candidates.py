@@ -10,6 +10,7 @@ import json
 import time
 from pathlib import Path
 
+from harness.bridge.comparison import baseline_delta
 from harness.bridge_common import ActionObservation, TypedActionName
 
 
@@ -64,32 +65,21 @@ class CandidatesActionsMixin:
 
         oof_abs = self.project_root / entry["oof_path"]
         synth_score, detail_scores = self._evaluate_oof_dataframe(oof_abs)
-        base_score = float(
-            self.comp_state.compute_candidate_pool(journal).get(
-                "baseline_score"
-            )
-            or self.comp_state.spec.get("primary_metric_baseline")
-            or 0.0
-        )
-        delta = round(
-            (synth_score - base_score)
-            * (1 if self.task_spec.direction == "maximize" else -1),
-            4,
+        delta, comparison = baseline_delta(
+            self.comp_state.compute_candidate_pool(journal), synth_score, self.task_spec.direction
         )
 
         min_imp = self._get_spec_min_improvement(session)
         max_rej = int(session.budget.get("max_consecutive_rejections") or 3)
-        if delta >= min_imp:
-            session.consecutive_rejections = 0
-        else:
-            session.consecutive_rejections += 1
+        if delta is not None:
+            session.consecutive_rejections = 0 if delta >= min_imp else session.consecutive_rejections + 1
         session.reassess_recommended = session.consecutive_rejections >= max_rej
 
         return ActionObservation(
             step_index=call.step_index,
             action=act,
             status="SUCCESS",
-            summary=f"Synthesized candidate '{entry['id']}' via '{mode}' (Real OOF Composite={synth_score:.4f}, Δ={delta:+.4f}).",
+            summary=f"Synthesized candidate '{entry['id']}' via '{mode}' (Real OOF Composite={synth_score:.4f}, {comparison}).",
             composite_score=synth_score,
             metric_delta=delta,
             fold_variance=None,
@@ -134,20 +124,14 @@ class CandidatesActionsMixin:
             int(session.compute_usage.get("candidate_operations", 0)) + 1
         )
         cand_score = float(res.get("primary_score", 0.0))
-        base_score = float(
-            self.comp_state.compute_candidate_pool(journal).get("baseline_score")
-            or self.comp_state.spec.get("primary_metric_baseline")
-            or 0.0
-        )
-        delta = round(
-            (cand_score - base_score) * (1 if self.task_spec.direction == "maximize" else -1),
-            4,
+        delta, comparison = baseline_delta(
+            self.comp_state.compute_candidate_pool(journal), cand_score, self.task_spec.direction
         )
         return ActionObservation(
             step_index=call.step_index,
             action=act,
             status="SUCCESS",
-            summary=f"Registered external prediction '{name}' ({res.get('metric')}={cand_score:.4f}, Δ={delta:+.4f}, rows={res.get('rows')}).",
+            summary=f"Registered external prediction '{name}' ({res.get('metric')}={cand_score:.4f}, {comparison}, rows={res.get('rows')}).",
             composite_score=cand_score,
             metric_delta=delta,
             artifact_path=res.get("artifact_dir"),

@@ -416,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         # T3: the adoption gate belongs at the session ENTRY point, not only
         # in the separate `context` call - an agent that goes straight from
         # start-session to act would otherwise never see it.
-        from harness.agent_bridge import adoption_gate_lines
+        from harness.bridge_hud import adoption_gate_lines, experiment_count
         from harness.hygiene import scan_workspace_hygiene
 
         packet = bridge.get_context_packet(session_id=sess.session_id) or {}
@@ -428,9 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             payload["retrospective_status"] = memory["retrospective_status"]
         gate = adoption_gate_lines(
             scan_workspace_hygiene(project.root),
-            int(
-                (packet.get("competition_hud") or {}).get("total_experiments") or 0
-            ),
+            experiment_count(packet),
         )
         if gate:
             payload["adoption_gate"] = [""] + gate
@@ -485,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
             "observation": asdict(obs),
         }
         print(json.dumps(output, indent=2, ensure_ascii=False, default=_json_serial))
+        if obs.status == "PAUSED_FOR_APPROVAL":
+            return 2
         return 1 if obs.status == "FAILED" else 0
 
     elif args.command == "approve":
@@ -495,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
             "observation": asdict(obs) if obs else None,
         }
         print(json.dumps(output, indent=2, ensure_ascii=False, default=_json_serial))
+        if obs and obs.status == "PAUSED_FOR_APPROVAL":
+            return 2
         return 1 if obs and obs.status == "FAILED" else 0
 
     elif args.command == "status":

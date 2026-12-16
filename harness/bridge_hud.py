@@ -16,6 +16,13 @@ from harness.state_store import StateIntegrityError
 HUD_MAX_CHARS = 4000
 
 
+def experiment_count(packet):
+    """Use the same count at session start and on subsequent context reads."""
+    hud = packet.get("competition_hud") or {}
+    where = hud.get("where_am_i") or {}
+    return int(where.get("total_experiments", hud.get("total_experiments")) or 0)
+
+
 def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
     """Pure bounded rendering in policy priority order, without diagnostic dumps."""
     max_chars = max(0, min(int(max_chars), HUD_MAX_CHARS))
@@ -67,7 +74,9 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
             blockers.append(clip(blocker, 240))
     if len(active) > 4:
         blockers.append(f"... [truncated; {len(active) - 4} items]")
-    adoption = adoption_gate_lines(packet.get("workspace_hygiene"), int(hud.get("total_experiments") or 0))
+    objective.append(f"Experiments: {experiment_count(packet)} / Verified full runs: "
+                     + clip(memory.get("verified_run_count", "unknown"), 20))
+    adoption = adoption_gate_lines(packet.get("workspace_hygiene"), experiment_count(packet))
     if adoption:
         blockers.append(clip(" ".join(adoption), 250))
         blockers.append("AI_HARNESS_ALLOW_MANUAL=1 is a human-only override.")
@@ -100,10 +109,27 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
         latest.append(f"... [truncated; {len(diagnostics)} diagnostic items]; use inspect_diagnostics.")
     if packet.get("recent_submissions"):
         latest.append(f"External leaderboard feedback: {len(packet['recent_submissions'])} records; separate from local CV.")
-    permitted = ["Typed Bridge Actions: inspect_experiment, inspect_diagnostics, search_research_memory."]
-    if not frozen and not active and not pending:
-        action = hud.get("what_should_i_do_next") or {}
+    permitted = []
+    action = hud.get("what_should_i_do_next") or {}
+    review = action.get("action_id") if isinstance(action, dict) else None
+    if pending:
+        permitted.append("Wait for explicit user approval of " + clip(pending.get("action"), 60)
+                         + ". Only after approval run ai-harness-agent approve --session-id "
+                         + clip(session.get("session_id"), 60))
+    elif not frozen and review in {"CONFIRM_TASK_SPEC", "CONFIRM_DATA_RISKS"}:
+        inspect = ("ai-harness validate-task" if review == "CONFIRM_TASK_SPEC"
+                   else "ai-harness-agent act --action inspect_data_readiness")
+        permitted.append(f"Review with {inspect}. Request user approval via "
+                         f"ai-harness-agent act --action {review.lower()}. "
+                         "PAUSED_FOR_APPROVAL means wait.")
+    elif not frozen and review == "LOCK_BASELINE_ANCHOR":
+        baseline = (hud.get("what_is_current_best") or {}).get("baseline") or {}
+        if baseline.get("id"):
+            permitted.append("Review the verified result before ai-harness-agent act --action "
+                             "establish_baseline_anchor --baseline-id " + clip(baseline["id"], 90))
+    elif not frozen and not active and action:
         permitted.append("Gate-checked next: " + clip(action, 130))
+    permitted.append("Typed Bridge Actions: inspect_experiment, inspect_diagnostics, search_research_memory.")
     if packet.get("refresh_required"):
         permitted.append("Derived state needs refresh: ai-harness-agent --project-root . refresh-context")
     permitted.append("Approval requirements remain in force. Details: context --format json; RESEARCH_PROGRESS.md.")

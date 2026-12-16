@@ -365,7 +365,18 @@ def scan_artifacts(artifacts_dir: Path) -> Dict[str, Any]:
     verified: List[str] = []
     drifted: List[Dict[str, Any]] = []
     unverifiable: List[Dict[str, Any]] = []
-    for run_dir in _iter_run_dirs(artifacts_dir):
+    from harness.artifacts import REQUIRED
+
+    # Unsealed runs are reportable but never eligible for repair. Operational
+    # directories (locks, probes, session stores) are not run evidence.
+    for run_dir in sorted(artifacts_dir.iterdir()):
+        if not run_dir.is_dir() or run_dir.is_symlink():
+            continue
+        if not (run_dir / _MANIFEST_NAME).is_file():
+            if any((run_dir / name).is_file() for name in REQUIRED):
+                unverifiable.append({"exp_dir": run_dir.name, "state": "unverifiable",
+                                     "reason": "Missing artifact_manifest.json"})
+            continue
         try:
             cls = classify_run(run_dir)
         except Exception as exc:  # noqa: BLE001

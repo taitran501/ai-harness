@@ -217,7 +217,7 @@ def _session_section(project_root: Optional[str]) -> Dict[str, Any]:
     session_files = sorted(sessions_dir.glob("session_*.json"))
     if not session_files:
         return {"active_session": None, "sessions_total": 0}
-    latest = session_files[-1]
+    latest = max(session_files, key=lambda p: p.stat().st_mtime_ns)
     data = json.loads(latest.read_text(encoding="utf-8"))
     slim = {
         k: data.get(k)
@@ -267,8 +267,7 @@ def _artifact_health_section(project_root: Optional[str]) -> Dict[str, Any]:
     verified = len(scan["verified"])
     drifted = scan["drifted"]
     unverifiable = scan["unverifiable"]
-    unmanifested = _count_unverified(artifacts_dir)
-    runs_total = verified + len(drifted) + len(unverifiable) + unmanifested
+    runs_total = scan["runs_total"]
 
     # `broken` keeps the old shape (top-5) for backward compatibility, but now
     # separates drift-repairable from genuinely unverifiable runs.
@@ -290,17 +289,10 @@ def _artifact_health_section(project_root: Optional[str]) -> Dict[str, Any]:
         "runs_total": runs_total,
         "verified": verified,
         "drifted_repairable": len(drifted),
-        "unverifiable": len(unverifiable) + unmanifested,
+        "unverifiable": len(unverifiable),
         "broken": broken,
         "repair_hint": repair_hint,
     }
-
-
-def _count_unverified(artifacts_dir: Path) -> int:
-    """Count run folders lacking a manifest (they are invisible to validate_run)."""
-    total = sum(1 for p in artifacts_dir.iterdir() if p.is_dir())
-    with_manifest = sum(1 for p in artifacts_dir.iterdir() if p.is_dir() and (p / "artifact_manifest.json").is_file())
-    return max(0, total - with_manifest)
 
 
 def _cloud_section(project_root: Optional[str]) -> Dict[str, Any]:
