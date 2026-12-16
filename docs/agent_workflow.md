@@ -1,5 +1,12 @@
 # AI Assistant Workflow Guide
 
+For a single `interactive_agent` output, keep one JSON array or object in
+`pred_<subtask>` per unique ID. Run `ai-harness preflight candidate.csv --incumbent base.csv`.
+Object key order is ignored and list order is significant. The receipt counts
+changed rows, preserving IDs such as `01` and `NA`. Identical outputs are flagged.
+Changed outputs return `REQUIRES_PAIRED_GAIN` (exit 1). Cite the receipt and a
+verified paired OOF gain in `validate_candidate_pitch` before pitching a candidate.
+
 This guide describes how AI coding assistants (such as Antigravity, Claude Code, or OpenAI Codex) interact with the AI-Harness framework.
 
 ---

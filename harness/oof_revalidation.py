@@ -85,6 +85,12 @@ def build_variant_predictions(selected: pd.DataFrame, task_spec: Any) -> Dict[st
     for col in selected:
         if col.startswith("pred_"):
             values = selected[col].tolist()
+            subtask = task_spec.subtasks.get(col[5:])
+            if getattr(subtask, "task_type", None) == "interactive_agent":
+                from harness.structured_predictions import canonical_episode
+
+                predictions[col] = [json.loads(canonical_episode(v)) for v in values]
+                continue
             predictions[col] = [
                 json.loads(v) if isinstance(v, str) and v.startswith("[") else v
                 for v in values

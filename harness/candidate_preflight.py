@@ -340,8 +340,11 @@ def run_candidate_preflight(
     text_task = bool(spec.subtasks) and all(
         st.task_type in {"speech_recognition", "text_generation"} for st in spec.subtasks.values()
     )
-    # Preserve transcription strings such as "001" and "NA".
-    csv_options = dict(dtype=str, keep_default_na=False) if text_task else {}
+    interactive = any(st.task_type == "interactive_agent" for st in spec.subtasks.values())
+    if interactive and len(spec.subtasks) != 1:
+        raise ValueError("Interactive preflight requires a single declared output")
+    # Preserve IDs and transcripts such as "001" and "NA".
+    csv_options = dict(dtype=str, keep_default_na=False) if text_task or interactive else {}
     df_cand = pd.read_csv(cand_p, **csv_options)
     df_inc = pd.read_csv(inc_p, **csv_options)
 
@@ -355,6 +358,8 @@ def run_candidate_preflight(
 
     if resolved_id_col:
         for frame in (df_cand, df_inc):
+            if resolved_id_col not in frame:
+                raise ValueError(f"Missing prediction ID column: {resolved_id_col}")
             if frame[resolved_id_col].isna().any() or frame[resolved_id_col].eq("").any():
                 raise ValueError("Prediction IDs must be non-null")
         if df_cand[resolved_id_col].duplicated().any():
@@ -379,7 +384,7 @@ def run_candidate_preflight(
 
     # Determine Prediction column
     resolved_pred_col = pred_col
-    if text_task and not resolved_pred_col:
+    if (text_task or interactive) and not resolved_pred_col:
         if len(spec.subtasks) != 1:
             raise ValueError("Specify pred_col for a multi-output text task")
         key, sub = next(iter(spec.subtasks.items()))
@@ -387,7 +392,7 @@ def run_candidate_preflight(
             choices = (f"pred_{key}", key, sub.column, "prediction", "pred")
             match = next((c for c in choices if c in frame and c != resolved_id_col), None)
             if not match:
-                raise ValueError("Specify pred_col for this text prediction file")
+                raise ValueError("Specify pred_col for this prediction file")
             return match
         resolved_pred_col, inc_pred_col = text_column(df_cand), text_column(df_inc)
     elif not resolved_pred_col:
@@ -408,7 +413,22 @@ def run_candidate_preflight(
     else:
         inc_pred_col = resolved_pred_col
 
-    if text_task:
+    if interactive:
+        from harness.structured_predictions import canonical_episode
+
+        if not resolved_id_col or df_cand.empty:
+            raise ValueError("Interactive preflight requires nonempty, ID-aligned predictions")
+        for frame, column in ((df_cand, resolved_pred_col), (df_inc, inc_pred_col)):
+            if column == resolved_id_col or column not in frame:
+                raise ValueError("Missing or invalid interactive prediction column")
+            if frame[resolved_id_col].str.strip().eq("").any():
+                raise ValueError("Prediction IDs must be non-blank")
+        left = df_cand[resolved_pred_col].map(canonical_episode)
+        right = df_inc[inc_pred_col].map(canonical_episode)
+        changed = int((left != right).sum())
+        disagreement = changed / len(left)
+        similarity = dict(method="structured_json", disagreement=disagreement, changed_rows=changed)
+    elif text_task:
         if not resolved_id_col or df_cand.empty:
             raise ValueError("Text preflight requires nonempty, ID-aligned predictions")
         floor = float((spec.submission_spec or {}).get("min_diff_pct", 2)) / 100
@@ -423,7 +443,12 @@ def run_candidate_preflight(
         rho = similarity["spearman_rho"]
 
     # Epistemic classification
-    if text_task:
+    if interactive:
+        classification = "STRUCTURED_OUTPUT"
+        verdict = "REQUIRES_PAIRED_GAIN" if changed else "FLAGGED_NEAR_DUPLICATE"
+        delusion_warning = "JSON differences alone cannot establish behavioral diversity."
+        recommendation = f"Structured outputs differ on {changed}/{len(left)} rows. Verify paired OOF gain before pitching."
+    elif text_task:
         flagged = disagreement == 0 or disagreement < floor
         classification = "SIMILAR_TEXT" if flagged else "DIVERSE_CANDIDATE"
         verdict = "FLAGGED_NEAR_DUPLICATE" if flagged else "PASS"
@@ -679,16 +704,19 @@ def validate_candidate_pitch(
 
         similarity = receipt.get("similarity") or {}
         rho = similarity.get("spearman_rho")
-        near_duplicate = (
-            receipt.get("verdict") == "FLAGGED_NEAR_DUPLICATE"
+        requires_gain = (
+            receipt.get("verdict") != "PASS"
             or isinstance(rho, (int, float)) and rho >= 0.995
         )
-        if near_duplicate and not errors:
+        if requires_gain and not errors:
             description = f"Spearman rho={rho}" if rho is not None else "text disagreement below threshold"
-            warnings.append(
-                f"Near duplicate ({description}). Similarity alone does not establish score cause. "
-                "A verified paired OOF gain is required before this pitch is allowed."
-            )
+            if similarity.get("method") == "structured_json":
+                warnings.append("Structured output comparison requires verified paired OOF gain.")
+            else:
+                warnings.append(
+                    f"Near duplicate ({description}). Similarity alone does not establish score cause. "
+                    "A verified paired OOF gain is required before this pitch is allowed."
+                )
             verified, evaluation, reason = _validate_paired_oof_gain(
                 project,
                 paired_oof_evaluation_id,
@@ -706,7 +734,7 @@ def validate_candidate_pitch(
 
     citation_valid = receipt is not None and not errors
     is_flagged = bool(receipt) and (
-        receipt.get("verdict") == "FLAGGED_NEAR_DUPLICATE"
+        receipt.get("verdict") != "PASS"
         or (receipt.get("similarity") or {}).get("spearman_rho", 0) >= 0.995
     )
     paired_gain_verified = evaluation is not None
