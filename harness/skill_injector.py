@@ -462,7 +462,7 @@ def generate_skill_content(
         "**Colab via the harness**",
         "",
         "Run `ai-harness cloud preflight --provider colab --config configs/<exp>.yaml` from the workspace. If upload consent is missing, obtain permission for the reported data fingerprint before running `ai-harness cloud consent --provider colab --confirm-upload`. Repeat preflight after changes.",
-        "Run `ai-harness-agent act --action run_smoke_test --config-path configs/<exp>.yaml` locally first. For a Colab task use `ai-harness-agent act --action run_full_validation --config-path configs/<exp>.yaml --gpu CPU` for CPU or choose an approved GPU (default L4). For an unlocked override add `--backend colab`. Keep the harness worker alive. Do not use `--detach` or write a separate Colab launcher.",
+        "Run `ai-harness-agent act --action run_smoke_test --config-path configs/<exp>.yaml` locally first. For a Colab task use `ai-harness-agent act --action run_full_validation --config-path configs/<exp>.yaml --gpu CPU` for CPU or choose an approved GPU (default T4). For an unlocked override add `--backend colab`. Keep the harness worker alive. Do not use `--detach` or write a separate Colab launcher.",
         "Use the returned harness job ID with the commands below. Check `job.status` and `job.artifact_identity_verified` before reporting completion. On failure inspect `job.error_message` and `job.log_file`. Never paste tokens or raw data into the conversation.",
         "",
         "**Monitoring cloud jobs — do NOT hand-poll `kaggle kernels status` in a shell loop:**",

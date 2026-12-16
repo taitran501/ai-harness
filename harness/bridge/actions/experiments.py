@@ -682,7 +682,7 @@ class ExperimentsActionsMixin:
             job = manager.start_job(
                 backend=backend,
                 config_path=cfg_path,
-                gpu=str(params.get("gpu") or ("L4" if backend == "colab" else "A10")),
+                gpu=params.get("gpu") if backend == "colab" else str(params.get("gpu") or "A10"),
                 auto_audit=parse_boolean(params.get("auto_audit", True)),
                 auto_sync=True,
                 baseline_csv=params.get("baseline_csv"),

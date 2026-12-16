@@ -1246,7 +1246,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--gpu",
         type=str,
-        help="Cloud accelerator (Modal default A10, Colab default L4)",
+        help="Cloud accelerator (Modal default A10, Colab default T4)",
     )
     return parser
 

@@ -18,6 +18,8 @@ from harness.data_bundle import _files_under, declared_data_roots
 from harness.io_utils import atomic_write_json
 from harness.project import HarnessProject
 
+DEFAULT_COLAB_GPU = "T4"
+
 _USAGE_CACHE_TTL_SECONDS = 120
 _USAGE_CACHE: Dict[tuple[str, str], tuple[float, Dict[str, Any]]] = {}
 _USAGE_CACHE_LOCK = threading.Lock()

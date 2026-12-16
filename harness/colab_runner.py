@@ -17,6 +17,7 @@ import uuid
 import zipfile
 
 from harness.artifacts import publish_run_artifacts
+from harness.cloud_policy import DEFAULT_COLAB_GPU
 from harness.cloud_probe import probe_arguments, probe_relative_path, verify_probe_artifacts
 from harness.data_bundle import BLOCKED_PATH_PARTS, stage_declared_data
 from harness.hook_ref import ensure_hook_project_roots_on_sys_path
@@ -188,7 +189,7 @@ def run_via_colab(
         raise ValueError("Colab runs require an attached harness worker.")
     if job_id is not None and not JOB_ID_PATTERN.fullmatch(job_id):
         raise ValueError("Colab job IDs must start with 'job_' and use safe path characters.")
-    gpu = (gpu or "L4").upper()
+    gpu = (gpu or DEFAULT_COLAB_GPU).upper()
     if gpu not in (*COLAB_GPUS, "CPU"):
         raise ValueError(f"Unsupported Colab GPU {gpu!r}. Choose {', '.join(COLAB_GPUS)} or CPU.")
     context = _prepare_remote_run(

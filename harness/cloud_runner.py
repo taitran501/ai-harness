@@ -883,7 +883,7 @@ def main() -> None:
     parser.add_argument("--poll-interval", type=float, default=10.0, help="Kaggle status polling interval in seconds")
     parser.add_argument("--timeout-seconds", type=float, default=86400.0, help="Maximum remote execution wait in seconds")
     parser.add_argument("--keep-staging", action="store_true", help="Retain staging for debugging")
-    parser.add_argument("--gpu", help="Accelerator (Modal default A10, Colab default L4)")
+    parser.add_argument("--gpu", help="Accelerator (Modal default A10, Colab default T4)")
     parser.add_argument("--detach", action="store_true", help="Run Modal job in detached cloud mode without blocking local terminal")
     parser.add_argument(
         "--auto-submit",
