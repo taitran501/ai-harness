@@ -37,6 +37,37 @@ class LiveResearchTrialTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][-3:], ["--debug", "--fold", "0"])
         self.assertEqual(memory.sync(), [])
+        original = self.root / "configs/exp000.yaml"
+        saved = original.read_bytes()
+        with patch.object(trial, "run", side_effect=ValueError("bad input")):
+            with self.assertRaisesRegex(ValueError, "bad input"):
+                trial.retry_baseline(self.root)
+        self.assertEqual(original.read_bytes(), saved)
+        self.assertEqual((self.root / "configs/exp000-retry1.yaml").read_bytes(), saved)
+        reopened = trial.discovery(self.root)
+        self.assertEqual(trial.attempt_path(reopened, "exp000").name, "exp000-retry2.yaml")
+        self.assertEqual(trial.attempt_path(reopened, "exp001").name, "exp001.yaml")
+        self.assertFalse(any(e["kind"] == "decision" for e in reopened.entries()))
+        with patch.object(trial, "run", side_effect=[0, RuntimeError("entered full run")]) as run:
+            with self.assertRaisesRegex(RuntimeError, "entered full run"):
+                trial.retry_baseline(self.root)
+            smoke, full = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(smoke, full + ["--debug", "--fold", "0"])
+            self.assertIn(str(self.root / "configs/exp000-retry2.yaml"), full)
+        with self.assertRaises(FileExistsError):
+            trial.retry_baseline(self.root)
+
+    def test_full_failure_cannot_reopen_smoke_retry(self):
+        memory = trial.initialize(self.root)
+        with self.assertRaisesRegex(ValueError, "failed discovery baseline"):
+            trial.retry_baseline(self.root)
+        with patch.object(trial, "run", side_effect=[0, 1]):
+            with self.assertRaisesRegex(RuntimeError, "Run failed"):
+                trial.baseline(memory)
+        with self.assertRaisesRegex(ValueError, "failed discovery baseline"):
+            trial.retry_baseline(self.root)
+        with self.assertRaises(FileExistsError):
+            trial.baseline(memory)
 
     def test_proposals_are_single_changes_and_disallow_custom_factories(self):
         examples = Path(trial.__file__).resolve().parents[1] / "examples/live_research_trial"
@@ -81,6 +112,8 @@ class LiveResearchTrialTests(unittest.TestCase):
             trial.propose(self.root, {})
         with self.assertRaisesRegex(ValueError, "closed"):
             trial.confirm(self.root, {})
+        with self.assertRaisesRegex(ValueError, "closed"):
+            trial.retry_baseline(self.root)
         self.assertFalse((self.root / "confirmation").exists())
 
     def test_holdout_stays_closed_if_the_training_split_drifted(self):

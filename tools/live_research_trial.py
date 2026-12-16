@@ -74,6 +74,14 @@ def reference(exp_id, partition):
     return {"kind": "full_run", "id": exp_id, "partition": partition}
 
 
+def attempt_path(memory, exp_id):
+    failures = [e for e in memory.entries() if e["kind"] == "execution"
+                and e.get("exp_id") == exp_id and e.get("action") == "run_smoke_test"
+                and e.get("outcome") == "FAILED"]
+    suffix = f"-retry{len(failures)}" if failures else ""
+    return memory.root / "configs" / f"{exp_id}{suffix}.yaml"
+
+
 def execute(memory, experiment, model, links, partition):
     exp_id = experiment["id"]
     cfg = {
@@ -90,14 +98,23 @@ def execute(memory, experiment, model, links, partition):
         },
     }
     AgentBridge(memory.root)._review_research_config(cfg, {}, for_execution=True)
+    path = attempt_path(memory, exp_id)
+    if path.exists():
+        raise FileExistsError(f"Refusing to overwrite {path.name}")
     memory.propose(cfg)
-    path = memory.root / f"configs/{exp_id}.yaml"
     with path.open("x", encoding="utf-8") as stream:
         yaml.safe_dump(cfg, stream)
     args = ["--project-root", str(memory.root), "--config", str(path), "--backend", "local"]
-    for options in (["--debug", "--fold", "0"], []):
-        if run(args + options):
+    try:
+        if run(args + ["--debug", "--fold", "0"]):
             raise RuntimeError(f"Run failed for {exp_id}")
+    except (Exception, SystemExit) as error:
+        memory.record_execution("run_smoke_test", "FAILED",
+                                f"{path.name} failed during smoke validation ({type(error).__name__}).",
+                                exp_id=exp_id, insight_id=links.get("insight_id"))
+        raise
+    if run(args):
+        raise RuntimeError(f"Run failed for {exp_id}")
     evidence = resolve_evidence(reference(exp_id, partition), project=memory.root, task_spec=memory.spec)
     truth = evidence["truth"].label.astype(int)
     pred = evidence["frame"].pred_label.astype(int)
@@ -189,6 +206,13 @@ def discovery(root):
     return memory
 
 
+def retry_baseline(root):
+    memory = discovery(root)
+    if memory.sync() or attempt_path(memory, CONTROL).stem == CONTROL:
+        raise ValueError("Expected a failed discovery baseline smoke test and no completed runs")
+    return baseline(memory)
+
+
 def propose(root, proposal):
     memory = discovery(root)
     count = len(memory.sync())
@@ -273,13 +297,15 @@ def confirm(root, review):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("action", choices=["start", "propose", "confirm"])
+    parser.add_argument("action", choices=["start", "retry-baseline", "propose", "confirm"])
     parser.add_argument("--proposal", type=Path)
     parser.add_argument("--review", type=Path)
     args = parser.parse_args()
     root = args.root.resolve()
     if args.action == "start":
         result = baseline(initialize(root))
+    elif args.action == "retry-baseline":
+        result = retry_baseline(root)
     elif args.action == "confirm":
         if not args.review:
             parser.error("confirm requires --review")
