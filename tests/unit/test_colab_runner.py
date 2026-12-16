@@ -29,6 +29,29 @@ class TestColabRunner(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
+    def test_colab_job_command_defaults_to_t4_and_preserves_overrides(self):
+        from harness.cloud_job_runner import CloudJobManager
+        root, _ = make_workspace(root_path=self.root)
+        path = root / "configs/exp000.yaml"
+        path.write_text("experiment: {id: exp000, branch: baseline}", encoding="utf-8")
+        manager = CloudJobManager(root)
+        with (
+            patch("harness.run_data.resolve_execution_scope", return_value={"complete_selection": True}),
+            patch("harness.remote_runtime.resolve_remote_runtime"),
+            patch("harness.cloud_policy.provider_preflight",
+                  return_value={"cli_installed": True, "authenticated": True}),
+            patch("harness.cloud_policy.UploadConsentStore.is_granted", return_value=True),
+            patch("harness.cloud_job_runner.subprocess.Popen", return_value=SimpleNamespace(pid=12345)) as popen,
+            patch("harness.cloud_job_runner.threading.Thread.start"),
+        ):
+            for requested, expected in ((None, "T4"), ("L4", "L4"), ("CPU", "CPU")):
+                with self.subTest(requested=requested):
+                    job = manager.start_job("colab", "configs/exp000.yaml", gpu=requested)
+                    popen.call_args.kwargs["stdout"].close()
+                    cmd = popen.call_args.args[0]
+                    self.assertEqual(cmd[cmd.index("--gpu") + 1], expected)
+                    self.assertEqual(job.gpu, expected)
+
     def test_contract_lock_and_explicit_probe_bounds(self):
         self.assertEqual(resolve_cli_backend(None, "colab", True, False), "colab")
         self.assertEqual(resolve_cli_backend(None, "colab", True, True), "local")
@@ -254,7 +277,7 @@ class TestColabRunner(unittest.TestCase):
         from harness.skill_injector import generate_skill_content
         content = generate_skill_content({"execution": {"backend": "colab", "locked": True}})
         for command in ("cloud preflight --provider colab", "cloud consent --provider colab",
-                        "run_smoke_test", "run_full_validation", "--gpu CPU", "wait_cloud_job",
+                        "run_smoke_test", "run_full_validation", "--gpu CPU", "default T4", "wait_cloud_job",
                         "inspect_cloud_job", "job.artifact_identity_verified", "job.log_file"):
             self.assertIn(command, content)
 
@@ -328,5 +351,5 @@ class TestColabRunner(unittest.TestCase):
 
         self.assertEqual([argv[1] for argv in calls], ["new", "upload", "stop"])
         self.assertEqual(len({argv[3] for argv in calls}), 1)
-        self.assertEqual(calls[0][-2:], ["--gpu", "L4"])
+        self.assertEqual(calls[0][-2:], ["--gpu", "T4"])
         self.assertFalse(project.artifacts_dir.exists())

@@ -535,7 +535,8 @@ class CloudJobManager:
             raise ValueError("Competition is frozen")
         if backend not in {"local", "modal", "kaggle", "colab"}:
             raise ValueError(f"Unsupported execution backend: {backend}")
-        gpu = gpu or ("L4" if backend == "colab" else "A10G")
+        from harness.cloud_policy import DEFAULT_COLAB_GPU
+        gpu = gpu or (DEFAULT_COLAB_GPU if backend == "colab" else "A10G")
         # Check before provider preflight, uploads, persisted jobs or subprocesses.
         # Use the same probe definition as the local runner.
         import yaml

@@ -15,7 +15,8 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
-| 2026-12-16 | Verify agent-driven Colab execution and fix root baseline audit | Pending | [colab-agent-handoff](colab-agent-handoff.md) |
+| 2026-12-16 | Default Colab jobs to T4 and preserve explicit accelerator choices | Pending | [colab-default-t4](colab-default-t4.md) |
+| 2026-12-16 | Verify agent-driven Colab execution and fix root baseline audit | [#155](https://github.com/taitran501/ai-harness/pull/155) | [colab-agent-handoff](colab-agent-handoff.md) |
 | 2026-12-16 | Exercise research decisions on Wine and Iris | Pending | [trial-datasets](trial-datasets.md) |
 | 2026-12-16 | Resume discovery after a failed smoke test | Pending | [trial-probe-recovery](trial-probe-recovery.md) |
 | 2026-12-15 | Train and confirm an agent-selected model on local Digits data | [#152](https://github.com/taitran501/ai-harness/pull/152) | [live-research-trial](live-research-trial.md) |

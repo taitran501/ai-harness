@@ -160,7 +160,8 @@ ai-harness-agent act --action inspect_cloud_job --job-id <job_id>
 ```
 
 For an unlocked task with another default, add `--backend colab` to
-`run_full_validation`. Omitting `--gpu` on Colab requests L4. Keep the host
+`run_full_validation`. Omitting `--gpu` on Colab requests T4. Use `--gpu L4` to request L4 explicitly.
+The harness never switches accelerators automatically after a failed allocation. Keep the host
 worker running. The harness owns session provisioning, staging, execution,
 download, cleanup and verification. Built-in models need no notebook or
 provider script. Custom training logic still belongs in the task.
