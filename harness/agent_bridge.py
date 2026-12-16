@@ -213,6 +213,7 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
 
     def _new_journal(self, auto_sync: bool = True) -> TreeJournal:
         return TreeJournal(
+            project_root=self.project.root,
             journal_path=self.artifacts_dir / "journal.json",
             artifacts_dir=self.artifacts_dir,
             auto_sync=auto_sync,
@@ -1850,6 +1851,8 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
     # cloud inspect/wait pair) share one method and branch on ``act`` internally.
     _TYPED_ACTION_HANDLER_NAMES = {
         "candidate_preflight": "_handle_research_memory_group",
+        "compare_experiments": "_handle_research_memory_group",
+        "inspect_episode": "_handle_research_memory_group",
         "validate_candidate_pitch": "_handle_research_memory_group",
         "reconcile_submissions": "_handle_research_memory_group",
         "acknowledge_external_submissions": "_handle_research_memory_group",

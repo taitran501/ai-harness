@@ -76,6 +76,8 @@ class TypedActionName(str, Enum):
     FINALIZE_COMPETITION = "finalize_competition"
     GET_NEXT_EXPERIMENT_ID = "get_next_experiment_id"
     CANDIDATE_PREFLIGHT = "candidate_preflight"
+    COMPARE_EXPERIMENTS = "compare_experiments"
+    INSPECT_EPISODE = "inspect_episode"
     VALIDATE_CANDIDATE_PITCH = "validate_candidate_pitch"
     RECONCILE_SUBMISSIONS = "reconcile_submissions"
     ACKNOWLEDGE_EXTERNAL_SUBMISSIONS = "acknowledge_external_submissions" 
@@ -94,6 +96,8 @@ MAX_SESSION_OBSERVATIONS = 200
 
 DEFAULT_ACTION_APPROVAL_TIERS: Dict[str, str] = {
     "candidate_preflight": ApprovalTier.AUTO.value,
+    "compare_experiments": ApprovalTier.AUTO.value,
+    "inspect_episode": ApprovalTier.AUTO.value,
     "validate_candidate_pitch": ApprovalTier.AUTO.value,
     "reconcile_submissions": ApprovalTier.AUTO.value,
     TypedActionName.LIST_MODEL_ASSETS.value: ApprovalTier.AUTO.value,
@@ -671,11 +675,25 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "optional": {},
         "description": "Writes an experiment configuration with insight tracking.",
     },
+    "compare_experiments": {
+        "summary": "Compare verified predictions and the earliest recorded difference per ID.",
+        "required": ["baseline", "candidate"],
+        "optional": {"partition": "oof", "offset": 0, "limit": 10},
+        "parameter_types": {"baseline": "string", "candidate": "string", "offset": "int", "limit": "int"},
+        "description": "Read sealed full runs. Return aligned changes and paired scores when available.",
+    },
+    "inspect_episode": {
+        "summary": "Inspect one ID in a verified experiment pair without raw payloads.",
+        "required": ["baseline", "candidate", "episode_id"],
+        "optional": {"partition": "oof"},
+        "parameter_types": {"baseline": "string", "candidate": "string", "episode_id": "string"},
+        "description": "Show score, changed outputs and the earliest recorded trace difference.",
+    },
     "candidate_preflight": {
         "summary": "Preflight verification of candidate predictions against incumbent baseline.",
         "required": ["candidate_path"],
         "optional": {"incumbent_path": None, "id_col": None, "pred_col": None, "citation_dependencies": [], "source_exp_id": None},
-        "description": "Computes Spearman rho, rank swaps, and delta distributions. Flags rho >= 0.995; rank similarity alone does not establish score cause.",
+        "description": "Measures rank similarity, exact text disagreement or structured JSON disagreement. Structured changes and near duplicates require paired OOF gain before pitching.",
     },
     "validate_candidate_pitch": {
         "summary": "Verify a candidate pitch citation against its stored preflight and prediction hash.",

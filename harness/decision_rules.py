@@ -264,9 +264,9 @@ def _confirmation_split(directory, task_spec, cfg):
     return digest([train, valid])
 
 
-def resolve_evidence(reference, *, project, task_spec, plugin=None):
+def resolve_evidence(reference, *, project, task_spec, plugin=None, include_episode_scores=False):
     """Resolve full sealed evidence. Unpaired official scores fail closed."""
-    from harness.oof_revalidation import rederive_primary_score
+    from harness.oof_revalidation import evidence_csv_options, rederive_primary_score
     from harness.plugins import TaskPluginContext, load_task_plugin
     project = _project(project)
     reference = asdict(reference) if isinstance(reference, EvidenceRef) else reference
@@ -284,11 +284,13 @@ def resolve_evidence(reference, *, project, task_spec, plugin=None):
     if partition != reference["partition"]:
         raise EvidenceNotComparable(["IDENTITY_MISMATCH"])
     confirmation = _confirmation_split(directory, task_spec, cfg) if partition == "confirmation" else None
-    report = rederive_primary_score(directory, task_spec=task_spec, plugin=plugin, plugin_context=context)
+    options = evidence_csv_options(directory, manifest, task_spec.id_column)
+    report = rederive_primary_score(directory, task_spec=task_spec, plugin=plugin, plugin_context=context,
+                                  csv_options=options, include_episode_scores=include_episode_scores)
     if not report["ok"]:
         raise EvidenceNotComparable(["EVIDENCE_MISSING"])
-    truth = pd.read_csv(directory / "evaluation_truth.csv")
-    frame = pd.read_csv(directory / "oof_predictions.csv")
+    truth = pd.read_csv(directory / "evaluation_truth.csv", **options)
+    frame = pd.read_csv(directory / "oof_predictions.csv", **options)
     variant = report.get("selection_variant")
     if "input_variant" in frame:
         if variant is None and frame.input_variant.nunique() != 1:
@@ -309,6 +311,7 @@ def resolve_evidence(reference, *, project, task_spec, plugin=None):
                     class_order={c: frame[c].tolist() for c in frame if c.startswith("classes_")})
     return dict(reference=reference, directory=directory, manifest=manifest, cfg=cfg, truth=truth, frame=frame,
                 plugin=plugin, context=context, score=report["recomputed"], identity=identity,
+                episode_scores=report.get("episode_scores"),
                 evidence_sha256=digest(manifest), config_sha256=digest(cfg))
 
 

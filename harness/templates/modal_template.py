@@ -451,6 +451,7 @@ def run_training_remote(config_path: str, exp_id: str):
         "adapter_receipt.json",
         "data_receipt.json",
         "script_trace.jsonl",
+        "episode_trace.jsonl",
         "script_progress.jsonl",
         "script_metrics.json",
         "script_pilot_gate.json",
