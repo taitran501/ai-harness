@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-16 | Attach interactive tasks and compare structured predictions | Pending | [interactive-preflight](interactive-preflight.md) |
 | 2026-12-16 | Start from a read-only competition inventory and review task setup | Pending | [workspace-onboarding](workspace-onboarding.md) |
 | 2026-12-16 | Align experiment counts, approval guidance and baseline comparisons | Pending | [verified-monitoring](verified-monitoring.md) |
 | 2026-12-16 | Default Colab jobs to T4 and preserve explicit accelerator choices | Pending | [colab-default-t4](colab-default-t4.md) |

@@ -90,6 +90,16 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["method", "disagreement", "changed_rows"],
+          "properties": {
+            "method": {"const": "structured_json"},
+            "disagreement": {"type": "number", "minimum": 0, "maximum": 1},
+            "changed_rows": {"type": "integer", "minimum": 0}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
             "spearman_rho",
             "pearson_r",
@@ -161,7 +171,8 @@
         "TRIVIAL_PERTURBATION",
         "MINOR_REWEIGHTING",
         "DIVERSE_CANDIDATE",
-        "SIMILAR_TEXT"
+        "SIMILAR_TEXT",
+        "STRUCTURED_OUTPUT"
       ]
     },
     "delusion_warning": {
@@ -177,7 +188,8 @@
       "type": "string",
       "enum": [
         "PASS",
-        "FLAGGED_NEAR_DUPLICATE"
+        "FLAGGED_NEAR_DUPLICATE",
+        "REQUIRES_PAIRED_GAIN"
       ]
     },
     "created_at": {

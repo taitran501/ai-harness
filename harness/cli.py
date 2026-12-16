@@ -860,7 +860,9 @@ def _run_preflight(args) -> int:
         print(f"Preflight ID:    {receipt['preflight_id']}")
         print(f"Candidate:       {receipt['candidate']['path']}")
         print(f"Incumbent:       {receipt['incumbent']['path']}")
-        if sim.get("method") == "exact_disagreement":
+        if sim.get("method") == "structured_json":
+            print(f"Structured disagreement: {sim['disagreement']:.4%} ({sim['changed_rows']} rows)")
+        elif sim.get("method") == "exact_disagreement":
             print(f"Text disagreement: {sim['disagreement']:.4%}")
         else:
             print(f"Spearman rho:    {sim['spearman_rho']:.6f}")
@@ -874,7 +876,7 @@ def _run_preflight(args) -> int:
             print(f"\n{receipt['delusion_warning']}")
         print(f"\nRecommendation:  {receipt['recommendation']}")
 
-    return 0 if receipt["verdict"] == "PASS" else (1 if receipt["verdict"] == "FLAGGED_NEAR_DUPLICATE" else 2)
+    return 0 if receipt["verdict"] == "PASS" else 1
 
 
 def _set_backend_command(args) -> int:

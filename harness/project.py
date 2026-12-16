@@ -384,13 +384,10 @@ def attach_project(
         )
         if same_attachment:
             from harness.phase_workflow import initialize_prompt_pack
+            from harness.skill_injector import install_workspace_skills
+            install_workspace_skills(project_root=root, task_config=task_data, config_path=task_path)
             prompt_pack = initialize_prompt_pack(root, force=False)
             agents_md = update_agents_md(root)
-            try:
-                from harness.skill_injector import install_workspace_skills
-                install_workspace_skills(project_root=root, task_config=task_data, config_path=task_path)
-            except Exception:
-                pass
             return {
                 "status": "ALREADY_ATTACHED",
                 "agents_md": agents_md["status"],
@@ -404,8 +401,9 @@ def attach_project(
         if not same_attachment:
             raise FileExistsError(f"Harness manifest already exists: {manifest_path}; pass --force to replace it.")
 
+    from harness.io_utils import atomic_write_text
     from harness.phase_workflow import initialize_prompt_pack
-    prompt_pack = initialize_prompt_pack(root, force=False)
+    from harness.skill_injector import install_workspace_skills, install_global_skills
 
     manifest = {
         "schema_version": 1,
@@ -415,39 +413,24 @@ def attach_project(
         "artifacts_dir": f".ai-harness/artifacts/{task_id}",
         "leaderboard_path": f".ai-harness/artifacts/{task_id}/EXPERIMENTS.md",
     }
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
-
-    # Single source of truth for the task skill: skill_injector. The legacy
-    # inline block below it was a second, leaner generator that `ai-harness
-    # attach` wrote and `ai-harness sync` silently overwrote — agents
-    # attached directly (without sync) missed the param-file guidance,
-    # script adapter, cloud-monitoring and research-contract sections.
-    # Pin project discovery: the skill injector resolves the workspace from
-    # cwd/env, not from this function's arguments (same pinning as sync).
-    import os as _os
-    prev_root_env = _os.environ.get("HARNESS_PROJECT_ROOT")
-    _os.environ["HARNESS_PROJECT_ROOT"] = str(root)
-    try:
-        from harness.skill_injector import inject_skill_file, install_global_skills
-        skill_path = inject_skill_file(config_path=task_path)
-        if install_global:
-            try:
-                install_global_skills(task_config=task_data)
-            except Exception:
-                pass
-    finally:
-        if prev_root_env is None:
-            _os.environ.pop("HARNESS_PROJECT_ROOT", None)
-        else:
-            _os.environ["HARNESS_PROJECT_ROOT"] = prev_root_env
+    # Pass the pending artifact path directly. Discovery would require publishing
+    # the manifest early or reading stale settings during a forced attachment.
+    install_workspace_skills(project_root=root, task_config=task_data,
+                             config_path=task_path, artifact_path=manifest["artifacts_dir"])
+    prompt_pack = initialize_prompt_pack(root, force=False)
+    agents_md = update_agents_md(root)
+    atomic_write_text(manifest_path, yaml.safe_dump(manifest, sort_keys=False))
+    if install_global:
+        try:
+            install_global_skills(task_config=task_data)
+        except Exception:
+            pass
 
     for legacy_name in ("ml-harness", "ml-experiment-harness"):
         legacy_dir = root / ".agents" / "skills" / legacy_name
         if legacy_dir.is_dir():
             shutil.rmtree(legacy_dir, ignore_errors=True)
 
-    agents_md = update_agents_md(root)
     try:
         from harness.host_hooks import write_host_hooks
 

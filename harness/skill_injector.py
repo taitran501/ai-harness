@@ -125,6 +125,9 @@ def generate_skill_content(
     base_score = task.get("primary_metric_baseline")
     target_score = task.get("primary_metric_target")
     metrics = task.get("metrics") or task.get("subtasks") or []
+    # Match UniversalTaskSpec.from_dict, including explicit ID overrides.
+    if isinstance(metrics, dict):
+        metrics = [{"id": key, **value} for key, value in metrics.items()]
     languages = task.get("languages") or []
 
     # Modality knowledge
@@ -208,7 +211,7 @@ def generate_skill_content(
         for m in metrics:
             m_id = m.get("id", m.get("name", "metric"))
             m_name = m.get("name", m_id)
-            m_metric = m.get("metric", primary_metric)
+            m_metric = m.get("primary_metric") or m.get("metric", primary_metric)
             m_dir = m.get("direction", direction)
             m_base = m.get("baseline_score", "-")
             m_target = m.get("target_score", "-")
@@ -782,6 +785,8 @@ def install_workspace_skills(
     project_root: Optional[Path] = None,
     task_config: Optional[Dict[str, Any]] = None,
     config_path: Optional[Path] = None,
+    *,
+    artifact_path: Optional[str] = None,
 ) -> List[Path]:
     """Install or update modular slash skills in a workspace's .agents/skills/ directory."""
 
@@ -796,17 +801,12 @@ def install_workspace_skills(
             task_path = root / task_path
 
     cfg = task_config or load_task_config(task_path)
-    try:
-        if project_root is not None:
-            try:
-                p = HarnessProject.discover(root)
-                artifact_path = p.artifacts_dir.relative_to(root).as_posix()
-            except Exception:
-                artifact_path = ".ai-harness/artifacts/<task-id>"
-        else:
-            artifact_path = project.artifacts_dir.relative_to(project.root).as_posix()
-    except (ValueError, Exception):
-        artifact_path = ".ai-harness/artifacts/<task-id>"
+    if artifact_path is None:
+        try:
+            p = HarnessProject.discover(root) if project_root is not None else project
+            artifact_path = p.artifacts_dir.relative_to(root).as_posix()
+        except Exception:
+            artifact_path = ".ai-harness/artifacts/<task-id>"
 
     skills_dir = root / ".agents" / "skills"
     skills_dir.mkdir(parents=True, exist_ok=True)
