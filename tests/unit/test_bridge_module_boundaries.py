@@ -125,6 +125,11 @@ class BridgeModuleBoundaryTests(unittest.TestCase):
     def test_hud_helpers_are_preserved(self):
         baseline = self._baseline("agent_bridge")
         old = definitions(baseline)
+        # As for the action handlers, verify the original move at split time
+        # and keep the live helper signatures and public re-exports stable.
+        moved = self._git_show(f"{SPLIT_COMMIT}:harness/bridge_hud.py")
+        self.assertIsNotNone(moved)
+        moved_helpers = definitions(moved)
         new = definitions((REPO_ROOT / "harness" / "bridge_hud.py").read_text(encoding="utf-8"))
         names = [
             "_render_compact_context", "_truncate_text", "_research_continuity_hud_lines",
@@ -134,8 +139,9 @@ class BridgeModuleBoundaryTests(unittest.TestCase):
             with self.subTest(helper=name):
                 self.assertEqual(
                     source_segment(baseline.splitlines(keepends=True), old[name]),
-                    source_segment((REPO_ROOT / "harness" / "bridge_hud.py").read_text(encoding="utf-8").splitlines(keepends=True), new[name]),
+                    source_segment(moved.splitlines(keepends=True), moved_helpers[name]),
                 )
+                self.assertEqual(ast.dump(old[name].args), ast.dump(new[name].args))
                 self.assertIs(getattr(bridge_hud, name), getattr(agent_bridge, name))
 
     def test_parameter_normalization_is_preserved(self):
