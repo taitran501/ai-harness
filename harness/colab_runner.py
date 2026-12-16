@@ -267,6 +267,7 @@ def run_via_colab(
             "        raise subprocess.CalledProcessError(worker.returncode, command) from None\n"
         )
         downloaded = stage / "result.zip"
+        phase = "provisioning"
         try:
             if job_id and not probe_spec:
                 update_worker_state(
@@ -276,9 +277,11 @@ def run_via_colab(
             accelerator = [] if gpu == "CPU" else ["--gpu", gpu]
             subprocess.run([executable, "new", "-s", session, *accelerator],
                            env=cli_env, check=True, timeout=300)
+            phase = "upload"
             subprocess.run([executable, "upload", "-s", session, str(bundle), remote_bundle],
                            env=cli_env, check=True, timeout=1200)
             if hf_token:
+                phase = "credential setup"
                 from harness.colab_secret import seal
 
                 key_setup = stage / "generate_key.py"
@@ -307,14 +310,30 @@ def run_via_colab(
                 credential = f"token = unseal({private_key!r}, {wrapped!r}, {nonce!r}, {ciphertext!r})\n"
             else:
                 prefix, credential = setup, "token = None\n"
+            phase = "execution"
             launcher.write_text(prefix + "def run_worker():\n" + indent(credential + launch, "    ")
                                 + "run_worker()\n", encoding="utf-8")
             if job_id and not probe_spec:
                 update_worker_state(project.root, job_id, status="RUNNING", provider_status="RUNNING")
             subprocess.run([executable, "exec", "-s", session, "-f", str(launcher), "--timeout", "0"],
                            env=cli_env, check=True, timeout=timeout_seconds)
+            phase = "download"
             subprocess.run([executable, "download", "-s", session, remote_result, str(downloaded)],
                            env=cli_env, check=True, timeout=1200)
+        except Exception as exc:
+            # The agent CLI may already have exited, taking its monitor thread
+            # with it. Persist a bounded diagnostic without provider output.
+            if job_id and not probe_spec:
+                detail = type(exc).__name__
+                if isinstance(exc, subprocess.CalledProcessError):
+                    detail += f", exit code {exc.returncode}"
+                elif isinstance(exc, subprocess.TimeoutExpired):
+                    detail += f", timeout {exc.timeout}s"
+                update_worker_state(
+                    project.root, job_id, status="FAILED", provider_status="FAILED",
+                    error_message=f"Colab {phase} failed ({detail}). Check the harness job log before retrying.",
+                )
+            raise
         finally:
             try:
                 subprocess.run([executable, "stop", "-s", session], env=cli_env, check=True, timeout=120)

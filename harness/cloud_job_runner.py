@@ -905,6 +905,23 @@ class CloudJobManager:
             for filename in (manifest.get("files") or {})
         ]
 
+    def _initial_validation(self, job: CloudJob, exp_dir: Path) -> bool:
+        """Only the first verified, parentless baseline can omit comparison."""
+        import hashlib
+        import yaml
+
+        if job.baseline_csv or not job.artifact_identity_verified or exp_dir != self.artifacts_dir / job.exp_id:
+            return False
+        if any(p.parent != exp_dir for p in self.artifacts_dir.glob("*/artifact_manifest.json")):
+            return False
+        manifest = json.loads((exp_dir / "artifact_manifest.json").read_text(encoding="utf-8"))
+        config = (exp_dir / "run_config.yaml").read_bytes()
+        if hashlib.sha256(config).hexdigest() != manifest["files"].get("run_config.yaml"):
+            return False
+        experiment = yaml.safe_load(config)["experiment"]
+        return (experiment.get("id") == job.exp_id and experiment.get("branch") == "baseline"
+                and experiment.get("parent_id") in (None, ""))
+
     def _handle_post_run(self, job: CloudJob) -> None:
         """Run deterministic audit gate and solution tree synchronization."""
         exp_dir = self.project_root / job.artifact_dir
@@ -953,8 +970,11 @@ class CloudJobManager:
                         "--receipt",
                         str(audit_receipt),
                     ]
-                    if job.baseline_csv and Path(job.baseline_csv).exists():
+                    initial = self._initial_validation(job, exp_dir)
+                    if job.baseline_csv:
                         audit_cmd.extend(["--baseline", job.baseline_csv])
+                    elif initial:
+                        audit_cmd.append("--allow-initial")
 
                     audit_proc = subprocess.run(
                         audit_cmd,
@@ -977,7 +997,9 @@ class CloudJobManager:
                         except Exception:
                             pass
 
-                    if job.audit_passed:
+                    if job.audit_passed and initial:
+                        f.write("Initial validation audit passed. No comparison or gain claimed.\n")
+                    elif job.audit_passed:
                         f.write(
                             "✅ Audit Gate PASSED! Meaningful effect size & label integrity verified.\n"
                         )
