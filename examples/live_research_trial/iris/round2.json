@@ -1,0 +1,16 @@
+{
+  "family_id": "representation",
+  "mechanism_id": "feature_scale",
+  "mechanism": "Per-fold standardization may improve conditioning and balance the contribution of features.",
+  "intervention": "Standardize numeric inputs within each training fold.",
+  "alternative": "Scaling also changes the effective penalty.",
+  "path": "model.params.transform",
+  "model": {
+    "name": "baseline",
+    "params": {
+      "class_weight": "balanced"
+    }
+  },
+  "observation": "Bagging increased class 2 to 1 errors from three to five. Test linear inputs with comparable scales.",
+  "revisit_reason": "Isolate feature_scale under the same control and folds, with no parameter sweep."
+}

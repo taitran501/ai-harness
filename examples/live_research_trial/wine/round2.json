@@ -1,0 +1,17 @@
+{
+  "family_id": "ensemble",
+  "mechanism_id": "bagged_splits",
+  "mechanism": "Randomized trees may capture interacting features across the overlapping classes.",
+  "intervention": "Replace raw logistic regression with a balanced random forest.",
+  "alternative": "Small training folds may increase tree variance.",
+  "path": "model.name",
+  "model": {
+    "name": "random_forest",
+    "params": {
+      "transform": "passthrough",
+      "class_weight": "balanced"
+    }
+  },
+  "observation": "All four remaining errors after scaling are class 1 samples. Test nonlinear boundaries with raw inputs.",
+  "revisit_reason": "Isolate bagged_splits under the same control and folds, with no parameter sweep."
+}

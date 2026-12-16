@@ -15,7 +15,7 @@ class LiveResearchTrialTests(unittest.TestCase):
         self.root = Path(tmp.name) / "trial"
 
     def test_disjoint_repeatable_split_and_isolated_attachment(self):
-        train, holdout = trial.split_digits()
+        train, holdout = trial.split_dataset()
         self.assertEqual((len(train), len(holdout)), (1437, 360))
         self.assertFalse(set(train.id).intersection(holdout.id))
         self.assertEqual(sorted(train.fold.value_counts()), [479] * 3)
@@ -28,6 +28,28 @@ class LiveResearchTrialTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 trial.initialize(self.root)
             install.assert_not_called()
+
+    def test_dataset_identity_survives_restart_and_confirmation(self):
+        for key, rows, features in (("iris", 150, 4), ("wine", 178, 13)):
+            with self.subTest(key=key):
+                root = self.root / key
+                trial.initialize(root, dataset=key)
+                memory = trial.discovery(root)
+                self.assertEqual(trial.dataset_key(memory), key)
+                self.assertEqual(trial.rule("oof", key)["multiplicity"]["family_id"], key)
+                self.assertFalse((root / "dataset/dev.csv").exists())
+                train = memory.spec.load_dataset_split("train", root)
+                self.assertEqual(train.shape[1], features + 3)
+                self.assertEqual(train.label.nunique(), 3)
+                self.assertEqual(train.fold.nunique(), 3)
+                holdout = trial.initialize(root / "confirmation", confirmation=True, dataset=key)
+                self.assertEqual(trial.dataset_key(holdout), key)
+                self.assertTrue(train.equals(holdout.spec.load_dataset_split("train", holdout.root)))
+                dev = holdout.spec.load_dataset_split("dev", holdout.root)
+                self.assertEqual(len(train) + len(dev), rows)
+                self.assertFalse(set(train.id).intersection(dev.id))
+                with self.assertRaisesRegex(ValueError, "discovery trial"):
+                    trial.discovery(holdout.root)
 
     def test_probe_failure_prevents_full_run(self):
         memory = trial.initialize(self.root)
@@ -128,6 +150,7 @@ class LiveResearchTrialTests(unittest.TestCase):
         with patch.object(trial, "discovery") as discovery, \
                 patch.object(trial, "verified_comparison_evidence", side_effect=pair):
             discovery.return_value.entries.return_value = decisions
+            discovery.return_value.spec.name = "Digits discovery"
             with self.assertRaisesRegex(ValueError, "discovery data"):
                 trial.confirm(self.root, {})
         self.assertFalse((self.root / "selection.json").exists())

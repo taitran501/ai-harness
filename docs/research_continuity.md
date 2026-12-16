@@ -174,8 +174,8 @@ LLM, consume provider quota or measure leaderboard performance.
 
 ### Run a live local trial with a research agent
 
-An agent or human can choose one intervention at a time using the Digits
-dataset bundled with scikit-learn. The CLI handles training and verification.
+An agent or human can choose one intervention at a time on Digits, Iris
+or Wine from scikit-learn. The CLI handles training and verification.
 It never calls an LLM service. Run these commands from the framework checkout
 with a new directory. The checked-in JSON files replay one recorded session.
 
@@ -186,6 +186,13 @@ python -m tools.live_research_trial scratch/digits propose --proposal examples/l
 python -m tools.live_research_trial scratch/digits propose --proposal examples/live_research_trial/round3.json
 python -m tools.live_research_trial scratch/digits confirm --review examples/live_research_trial/review.json
 ```
+
+Digits is the default. For Wine, use `scratch/wine` throughout, add
+`--dataset wine` to `start` only and read the four JSON files from
+`examples/live_research_trial/wine/`. For Iris, use `scratch/iris`,
+`--dataset iris` and `examples/live_research_trial/iris/`. Each workspace
+has its own control, comparison budget and fixed split. Choose a new
+directory for a different dataset.
 
 For a new investigation, read the JSON summary after training each model.
 Use the observed confusions to write the next proposal and supply your own
@@ -210,7 +217,7 @@ one-sided bootstrap check. The highest qualifying gain wins, with experiment
 ID breaking ties. The tool closes discovery by exclusively creating
 `selection.json`. If nobody qualifies, the holdout stays closed. Otherwise
 it refits the control and the locked model on the discovery rows, evaluates
-both on the 360 held-out rows in `confirmation/` and reports the paired
+both on the held-out 20% in `confirmation/` and reports the paired
 decision. Read `RESEARCH_PROGRESS.md` in each task's artifact directory.
 
 The public dataset and deterministic split make this a procedural check.

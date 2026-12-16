@@ -1,0 +1,18 @@
+{
+  "family_id": "optimization",
+  "mechanism_id": "weaker_penalty",
+  "mechanism": "A weaker logistic penalty may better separate neighboring classes under the original scales.",
+  "intervention": "Reduce regularization on raw features by setting logistic C to 100.",
+  "alternative": "Higher variance could outweigh lower bias.",
+  "path": "model.params.C",
+  "model": {
+    "name": "baseline",
+    "params": {
+      "class_weight": "balanced",
+      "transform": "passthrough",
+      "C": 100
+    }
+  },
+  "observation": "Scaling left all five Iris errors in the same confusion cells while the forest added two errors.",
+  "revisit_reason": "Isolate weaker_penalty under the same control and folds, with no parameter sweep."
+}

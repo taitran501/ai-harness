@@ -1,0 +1,12 @@
+{
+  "changes_since_last_review": "Tree averaging and reducing regularization caused additional Iris errors. Scaling gave zero gain.",
+  "highest_priority_untouched": {
+    "family_id": "architecture",
+    "proposed_direction": "Evaluate a nonlinear kernel classifier on fresh data.",
+    "rationale": "The same two classes remain difficult for the linear control and trees.",
+    "source_ref": "exp003/diagnostics.json"
+  },
+  "next_probe_rationale": "A smooth nonlinear boundary would test a different assumption from scaling and tree splits.",
+  "next_action": "Close this trial and reserve one kernel probe for fresh data.",
+  "budget_limit": 1
+}

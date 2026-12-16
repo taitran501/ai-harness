@@ -15,6 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
+| 2026-12-16 | Exercise research decisions on Wine and Iris | Pending | [trial-datasets](trial-datasets.md) |
 | 2026-12-16 | Resume discovery after a failed smoke test | Pending | [trial-probe-recovery](trial-probe-recovery.md) |
 | 2026-12-15 | Train and confirm an agent-selected model on local Digits data | [#152](https://github.com/taitran501/ai-harness/pull/152) | [live-research-trial](live-research-trial.md) |
 | 2026-12-15 | Replay agent research decisions across five restart cycles | Pending | [autonomous-research-benchmark](autonomous-research-benchmark.md) |
