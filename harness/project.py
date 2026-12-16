@@ -264,25 +264,27 @@ def render_agents_md_body() -> str:
     parts = [
         "## AI-Harness workspace (managed block - do not edit between markers)",
         "",
-        "This workspace runs ML experiments, pipelines, and submissions strictly through **ai-harness**.",
+        "For observation only, run `ai-harness onboard --mode observe`. External results remain unverified. Do not train or submit.",
+        "For managed work, this workspace runs ML experiments, pipelines, and submissions through **ai-harness**.",
         "All experiment work, data pipelines, model training, evaluation, and submissions MUST go through the harness — there is no supported alternative.",
         "",
         "### 🚫 Non-Negotiable Directives for Coding Agents",
         "1. **NO UNGROUNDED BRAINSTORMING / NO AD-HOC SCRIPTS**:",
         "   - Do NOT engage in speculative conversational brainstorming in a vacuum or output generic machine learning essays.",
         "   - Do NOT write loose Python scripts (e.g. `train.py`, `infer.py`, `predict.sh`, `run.py`) running detached in the terminal outside harness tracking.",
-        "   - All data preparation, feature engineering, modeling, and inference must be structured as declarative configs in `configs/exp<NNN>_<descriptor>.yaml`, or integrated via `execution.mode: pipeline` / script adapters (`adapter: script`, `model.type: script`).",
+        "   - Keep existing code. Inspect `ai-harness onboard --mode integrate` for the script and pipeline adapter contract.",
         "",
         "2. **MANDATORY FIRST ACTION (STATE BEFORE ACTION)**:",
         "   - At session start or resume, run `ai-harness-agent --project-root . context` (or invoke `/harness`) as your FIRST step to ground in verified runs, baseline scores, and task contracts.",
-        "   - Read the active SOP: `.agents/skills/harness/SKILL.md` (generated per task, always current).",
+        "   - Read the active SOP in `.agents/skills/harness/SKILL.md`. Verify the selected task against the current competition rules.",
+        "   - Review `ai-harness validate-task`, then use Bridge actions `confirm_task_spec`, `inspect_data_readiness` and `confirm_data_risks`. Wait for explicit user approval when paused.",
         "   - Ground all hypotheses in physical evidence under `.ai-harness/artifacts/<task_id>/`. Never hallucinate model architectures, local CV scores, or leaderboard standings.",
         "",
         "3. **EXPERIMENT LIFECYCLE (FAST PROBE BEFORE FULL RUN)**:",
         "   - Propose ONE attributable mechanism change against a comparable control.",
         "   - Create experiment config: `configs/exp<NNN>_<descriptor>.yaml`.",
-        "   - Always run a single-fold smoke probe first: `ai-harness-run --config configs/<exp>.yaml --debug --fold 0`.",
-        "   - Only commit full multi-fold compute when the probe passes: `ai-harness-run --config configs/<exp>.yaml`.",
+        "   - Run a local smoke probe first with `ai-harness-agent act --action run_smoke_test --config-path configs/<exp>.yaml`.",
+        "   - Only after a successful smoke and authorization for the backend use `ai-harness-agent act --action run_full_validation --config-path configs/<exp>.yaml`.",
         "   - Directories under `.ai-harness/artifacts/` are immutable: never mutate completed runs.",
         "",
         "4. **STANDARDIZED SUBMISSIONS & AUDIT GATES**:",
@@ -347,6 +349,7 @@ def attach_project(
     force: bool = False,
     *,
     install_global: bool = True,
+    install_hooks: bool = True,
 ) -> Dict[str, Any]:
     """Attach a task, optionally leaving the user's global skills untouched."""
     root = Path(project_root).expanduser().resolve()
@@ -448,7 +451,7 @@ def attach_project(
     try:
         from harness.host_hooks import write_host_hooks
 
-        host_hooks = write_host_hooks(root)
+        host_hooks = write_host_hooks(root) if install_hooks else {"status": "skipped"}
     except Exception:  # noqa: BLE001 - guardrail must never break attach
         host_hooks = {"status": "failed"}
     return {

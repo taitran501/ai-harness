@@ -332,6 +332,151 @@ class TestBootstrapTask(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
+    def _competition(self):
+        pd.DataFrame({"PassengerId": range(30), "Survived": [0, 1] * 15,
+                      "Age": range(20, 50), "Embarked": ["A", "B", "C"] * 10}).to_csv(
+            self.dataset_dir / "train.csv", index=False)
+        (self.dataset_dir / "test.csv").write_text("PassengerId,Age,Embarked\n31,30,A\n")
+        (self.dataset_dir / "sample_submission.csv").write_text("PassengerId,Survived\n31,0\n")
+        task = self.docs_dir / "TASK.md"
+        task.write_text("**Primary Metric**: accuracy\n")
+        return task
+
+    def test_cold_start_preview_apply_and_resume_preserve_local_edits(self):
+        from harness.task_validate import validate_task
+        from harness.onboarding import discover_workspace
+        from unittest.mock import patch
+
+        task = self._competition()
+        root = self.test_dir
+        (root / "AGENTS.md").write_text("Personal instructions")
+        (root / "train.py").write_text("raise AssertionError('never execute me')")
+        before = list(root.rglob("*"))
+        self.assertEqual(discover_workspace(root)["workspace"], "existing")
+        with patch("harness.skill_injector.install_global_skills") as install, \
+                patch("harness.host_hooks.write_host_hooks") as hooks:
+            draft = bootstrap_competition_task(project_root=root, preview=True)
+            self.assertCountEqual(before, root.rglob("*"))
+            self.assertEqual(draft["target_column"], "Survived")
+            self.assertIn("AGENTS.md", draft["preserved"])
+            report = bootstrap_competition_task(project_root=root)
+            self.assertEqual(report["created"], draft["files_to_create"])
+            self.assertTrue(report["review_required"])
+            install.assert_not_called()
+            hooks.assert_not_called()
+        self.assertEqual(discover_workspace(root)["workspace"], "attached")
+        self.assertEqual((root / "AGENTS.md").read_text(), "Personal instructions")
+        config = root / report["config_file"]
+        self.assertEqual(validate_task(config, root)["info"]["train_rows"], 30)
+        spec = yaml.safe_load(config.read_text(encoding="utf-8"))["task"]
+        self.assertNotIn("Survived", spec["inputs"][0]["source_columns"])
+        self.assertEqual(spec["data_config"]["test_path"], "dataset/test.csv")
+        self.assertEqual(spec["data_config"]["sample_submission_path"], "dataset/sample_submission.csv")
+        self.assertEqual(spec["baseline_anchor"]["default_exp_id"], "exp000_baseline")
+        task.write_text("**Primary Metric**: roc_auc")
+        for key in ("config_file", "baseline_config", "splits_file"):
+            (root / report[key]).write_text("local edits")
+        with self.assertRaises(FileExistsError):
+            bootstrap_competition_task(project_root=root)
+        for key in ("config_file", "baseline_config", "splits_file"):
+            self.assertEqual((root / report[key]).read_text(), "local edits")
+
+    def test_uncertain_or_conflicting_contract_writes_nothing(self):
+        task = self._competition()
+        for description, reason in (
+            ("Predict Survived for each PassengerId. Ranked by accuracy.", "Proposed target 'Survived'"),
+            ("**Primary Metric**: accuracy\n**Target Column**: Embarked", "target present in test"),
+            ("**Primary Metric**: accuracy\n**Target Columns**: Age, Survived", "single declared"),
+            ("**Primary Metric**: accuracy\n**Optimization Direction**: minimize", "Optimization Direction"),
+            ("**Primary Metric**: accuracy\n**Validation Strategy**: time_series", "Custom validation"),
+        ):
+            task.write_text(description)
+            with self.subTest(description=description), self.assertRaisesRegex(ValueError, reason):
+                bootstrap_competition_task(project_root=self.test_dir)
+            self.assertFalse((self.configs_dir / "task.yaml").exists())
+            self.assertFalse((self.test_dir / ".ai-harness").exists())
+
+    def test_text_and_string_multiclass(self):
+        from tools.bootstrap_task import analyze_dataset_schema
+
+        for dtype in ("object", "string"):
+            df = pd.DataFrame({"id": range(12), "text": pd.Series(["long document " * 8] * 12, dtype=dtype),
+                               "label": pd.Series(["a", "b", "c"] * 4, dtype=dtype)})
+            schema = analyze_dataset_schema(df, {"primary_metric": "macro_f1"})
+            self.assertEqual((schema["task_type"], schema["modality"]), ("multiclass_classification", "text"))
+
+    def test_observe_existing_metrics_and_integration_are_read_only(self):
+        from harness.onboarding import discover_workspace
+
+        root = self.test_dir
+        (root / "train.py").write_text("raise AssertionError('never execute me')")
+        metrics = root / "outputs" / "old_run" / "metrics.json"
+        metrics.parent.mkdir(parents=True)
+        metrics.write_text('{"accuracy": 0.91, "examples": ["hidden"]}')
+        observed = discover_workspace(root, mode="observe")
+        entry, = observed["external_results"]
+        self.assertEqual(entry["metrics"], {"accuracy": .91})
+        self.assertEqual(entry["evidence_status"], "unverified")
+        metrics.write_text("{")
+        self.assertEqual(discover_workspace(root)["external_results"][0]["issue"], "unreadable_json")
+        metrics.write_text('{"accuracy": 0.92}')
+        plan = discover_workspace(root, mode="integrate")
+        self.assertIn("train.py", plan["scripts"])
+        self.assertIn("validation_manifest", plan["adapter"]["validation"])
+        self.assertEqual(plan["external_results"][0]["metrics"]["accuracy"], .92)
+        with self.assertRaises(ValueError):
+            discover_workspace(root, metrics_dir="../outside")
+        self.assertFalse((root / ".ai-harness").exists())
+
+    def test_existing_split_blocks_creation_before_any_write(self):
+        self._competition()
+        split = self.test_dir / "splits" / "fold_assignments.tsv"
+        split.parent.mkdir()
+        split.write_text("local folds")
+        with self.assertRaises(FileExistsError):
+            bootstrap_competition_task(project_root=self.test_dir)
+        self.assertFalse((self.configs_dir / "task.yaml").exists())
+        self.assertEqual(split.read_text(), "local folds")
+
+    def test_watch_emits_changes_only_and_never_attaches(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from harness.cli import main
+
+        metrics = self.test_dir / "results" / "metrics.json"
+        metrics.parent.mkdir()
+        metrics.write_text('{"score": 1}')
+        ticks = iter([1, 2, 3])
+
+        def tick(_):
+            step = next(ticks)
+            if step == 2:
+                metrics.write_text('{"score": 2}')
+            if step == 3:
+                raise KeyboardInterrupt
+
+        with patch("time.sleep", side_effect=tick), redirect_stdout(io.StringIO()) as output:
+            code = main(["onboard", "--project-root", str(self.test_dir), "--mode", "observe", "--watch", "1"])
+        self.assertEqual(code, 130)
+        self.assertEqual([json.loads(row)["external_results"][0]["metrics"]["score"]
+                          for row in output.getvalue().splitlines()], [1, 2])
+        self.assertFalse((self.test_dir / ".ai-harness").exists())
+
+    def test_local_attach_preserves_existing_instructions_and_host_settings(self):
+        from harness.onboarding import attach_local
+
+        config = self.configs_dir / "task.yaml"
+        config.write_text("task:\n  name: Local test\n")
+        (self.test_dir / "AGENTS.md").write_text("user instructions")
+        (self.skills_dir / "SKILL.md").write_text("custom skill")
+        result = attach_local(self.test_dir, config, None)
+        self.assertIn("AGENTS.md", result["preserved"])
+        self.assertEqual((self.skills_dir / "SKILL.md").read_text(), "custom skill")
+        self.assertFalse((self.test_dir / ".claude").exists())
+        with self.assertRaises(FileExistsError):
+            attach_local(self.test_dir, config, None)
+
     def test_multi_format_loading_and_archive_extraction(self) -> None:
         """Verify that arbitrary formats (parquet, jsonl, zip) are seamlessly extracted and loaded."""
         df_sample = pd.DataFrame({

@@ -59,9 +59,12 @@ Assistant / Engineer (Layer 1)  ──>  Agent Bridge (Layer 2)  ──>  Harnes
 
 ## 3. Essential CLI Commands
 
+When asked to connect a competition, run `ai-harness onboard --project-root <competition-dir>` first. Use `--mode observe` for read-only monitoring, `--mode integrate` to review a script adapter, or `--mode bootstrap` to preview a new task. Keep existing splits and user files. Follow [review and approval](docs/agent_workflow.md#review-and-approval) before managed training. Resume an attached project through context. Keep external scores unverified.
+
 ```bash
-# Attach task & view compressed context HUD
-ai-harness attach --project-root . --task-config configs/task.yaml
+# In the competition directory, review an existing task and attach missing workspace files
+ai-harness validate-task --config configs/task.yaml
+ai-harness attach --local-only --project-root . --task-config configs/task.yaml
 ai-harness-agent --project-root . context
 
 # Update the shared framework (canonical single-install, or legacy workspace clone)

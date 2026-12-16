@@ -8,11 +8,13 @@ Modular experimentation harness and dashboard for competitive machine learning a
 
 ## Overview
 
-ai-harness provides experiment tracking, validation orchestration, and agent integration for competitive data science workflows. It connects local runs, cloud GPU execution (Modal, Kaggle), and AI coding assistants (Antigravity, Codex, Claude Code) through a structured solution tree and verification gates.
+ai-harness provides experiment tracking, validation orchestration, and agent integration for competitive data science workflows. It connects local runs, cloud GPU execution (Colab, Modal, Kaggle), and AI coding assistants (Antigravity, Codex, Claude Code) through a structured solution tree and verification gates.
 
 The core runtime is task-agnostic. Task-specific data loading, model architectures, and competition metrics are loaded via standalone task adapters.
 
 > **Scope Notice**: Competition-level validation currently covers **NLP / Text** tasks. **Tabular already has implemented and locally tested execution paths**: native categorical handling, scikit-learn pipelines, LightGBM, and XGBoost, including regression/classification integration tests. Tabular competition-level generalization is still unverified; Vision, Audio, and Multimodal remain experimental roadmap work. Local engineering tests and competition results are separate evidence.
+
+**Starting with an existing competition?** See [Quick start](#quick-start). Run `ai-harness onboard --project-root <competition-dir>` before creating a task. The agent interprets the competition rules and chooses experiments. The harness tracks execution, approvals and evidence.
 
 ### Agent research continuity
 
@@ -60,35 +62,65 @@ cd ai-harness
 pip install -e .
 ```
 
-### Attach to a workspace
+### Start in the competition directory
 
-Attach the harness to your competition repository:
+Leave the framework checkout. In the directory containing the competition data or code, run the read-only inventory first.
 
 ```bash
-ai-harness attach --project-root . --task-config configs/task.yaml
+ai-harness onboard
 ```
 
-This writes `.ai-harness/project.yaml` and configures the agent skill under `.agents/skills/harness/`.
+You can give any coding agent this instruction, including one with no prior history.
 
-### AI agent integration
+> Run ai-harness onboard in my competition directory. Tell me what is tracked, which results are external and what information is missing. Preserve existing code and splits. Review the rules before proposing a task. Ask before using cloud resources or submitting anything.
 
-Query task state and retrieve context for your coding agent:
+| Your starting point | Next step |
+|---|---|
+| Only monitor existing outputs | Run `ai-harness onboard --mode observe` once or add `--watch 10` for updates every ten seconds. No attachment required. |
+| Existing training code | Run `ai-harness onboard --mode integrate` for discovered entrypoints and an adapter config fragment. [Review the script interface](docs/agent_workflow.md#custom-script-and-pipeline-scope) before using it. |
+| Already attached | Run `ai-harness-agent context` and read the verified state in the task’s RESEARCH_PROGRESS.md. Resume the active session. |
+| Existing configs/task.yaml | Run `ai-harness validate-task --config configs/task.yaml`. After reviewing it, use `ai-harness attach --local-only`. |
+| Only a dataset | Preview a new task as described below. |
+
+Observation reads numeric values in `metrics.json` under outputs, results and runs, up to two subdirectories deep. Use `--metrics-dir <directory>` to select another workspace directory. These snapshots stay **unverified**. The observer never imports them or starts training.
+
+### Initialize from extracted data
+
+Place a training table in `dataset/` and write a local `docs/TASK.md` using the official rules. For example, a classification task might use these fields.
+
+```markdown
+# Competition: Passenger survival
+**ID Column**: PassengerId
+**Target Column**: Survived
+**Primary Metric**: accuracy
+**Task Type**: binary_classification
+**Modality**: tabular
+```
 
 ```bash
+ai-harness onboard --mode bootstrap
+```
+
+Review the proposed target, metric, direction, grouping, folds and file list. If the command returns `REVIEW_REQUIRED`, resolve the uncertainty first. For time-based splits, multiple targets or custom scoring, use a [declarative task contract](docs/TASK_SPEC_TEMPLATE.md). Once satisfied, initialize the new workspace.
+
+```bash
+ai-harness-bootstrap --project-root .
+ai-harness validate-task
 ai-harness-agent context
 ```
 
-Start an agent session with an experiment budget:
+Bootstrap creates a draft task, a baseline config, splits, project manifest and local guidance. It preserves existing files and leaves global skills and host hooks alone. The normal `attach` command can install those integrations. Use `attach --local-only` for an existing task when you want only missing workspace files.
+
+### Run a managed experiment
+
+Start a session only when there is no active session. Follow the [review and approval sequence](docs/agent_workflow.md#review-and-approval) before training.
 
 ```bash
-ai-harness-agent start-session --goal "Improve validation score" --max-experiments 3
+ai-harness-agent start-session --goal "Establish a local baseline" --max-experiments 1
+ai-harness-agent act --action confirm_task_spec
 ```
 
-Launch the local web dashboard:
-
-```bash
-ai-harness-dashboard
-```
+When an action returns `PAUSED_FOR_APPROVAL`, wait for the user. Read `observation.status` in the JSON response. After the reviews, use the generated `configs/exp000_baseline.yaml` for the smoke test. Open the managed dashboard with `ai-harness-dashboard`.
 
 ### Diagnose before you dispatch (recommended first step for agents)
 
@@ -157,7 +189,7 @@ manifest — repair will not help those).
 | **Validation Protocols** | Stratified, grouped, and time-series cross-validation with debug probe runs (`--debug --fold 0`) |
 | **Solution Tree (AIDE)** | Lineage DAG tracking with Upper Confidence Bound (UCB) next-step exploration recommendations |
 | **SWE-bench Style Audit** | Deterministic pre-submission audit gate preventing metric leakage and corrupted artifacts |
-| **Execution Backends** | Run locally, or dispatch jobs to Modal.com and Kaggle kernels with checksum verification |
+| **Execution Backends** | Run locally or dispatch to Colab, Modal and Kaggle through the harness |
 | **Interactive Dashboard** | React + Vite UI for tracking iterations, visualizing tree lineages, and inspecting metrics |
 
 ## Repository structure
@@ -168,8 +200,8 @@ ai-harness/
 ├── tools/             # Agent bridge, dashboard, and CLI entry points
 ├── dashboard/         # React dashboard source
 ├── configs/           # Reference task and experiment configurations
-├── task_plugins/      # Task-specific competition adapters
-└── .agents/skills/    # Pre-built agent skills for Antigravity, Claude Code, and Codex
+├── examples/task_plugin/  # Example competition adapter
+└── docs/              # Workflows, contracts and verification guides
 ```
 
 ## License

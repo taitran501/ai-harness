@@ -888,6 +888,31 @@ class TestEndToEndPipelineIntegration(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.workspace_dir, ignore_errors=True)
 
+    def test_first_contact_through_cli_and_fresh_approval_context(self):
+        import io
+        import os
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from harness.cli import main as cli
+        from tools.agent_bridge_cli import main as agent
+
+        root = str(self.workspace_dir)
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(agent(["--project-root", root, "context"]), 2)
+        self.assertIn("ai-harness onboard", json.loads(output.getvalue())["next_action"])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli(["onboard", "--project-root", root, "--mode", "bootstrap"]), 0)
+        self.assertEqual(json.loads(output.getvalue())["draft"]["status"], "DRAFT")
+        self.assertFalse((self.workspace_dir / ".ai-harness").exists())
+        bootstrap_competition_task(project_root=root)
+        with patch.dict(os.environ, AI_HARNESS_TOOLCHAIN_NO_PIN="1"), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(agent(["--project-root", root, "act", "--action", "confirm_task_spec"]), 2)
+        session = json.loads(output.getvalue())
+        self.assertEqual(session["observation"]["status"], "PAUSED_FOR_APPROVAL")
+        resumed = AgentBridge(project_root=self.workspace_dir).render_context_markdown()
+        self.assertIn("PENDING USER APPROVAL", resumed)
+        self.assertIn(session["session_id"], resumed)
+
     def test_full_bootstrap_runner_and_agent_bridge_lifecycle(self):
         """Execute full cycle: bootstrap -> verify artifacts -> run probe -> inspect metrics."""
         task_cfg_path = self.configs_dir / "task.yaml"
@@ -959,13 +984,13 @@ class TestEndToEndPipelineIntegration(unittest.TestCase):
         # 5. Verify Agent Bridge Context Packet
         bridge = AgentBridge(project_root=self.workspace_dir)
         packet = bridge.get_context_packet()
-        self.assertEqual(packet["runtime_owner"], "Antigravity (IDE)")
+        self.assertEqual(packet["runtime_owner"], "calling agent")
         self.assertIn("competition_hud", packet)
         self.assertIn("ucb_recommendation", packet)
 
         self.assertEqual(bridge.task_spec.name, "Clinical Risk Benchmark")
         markdown = bridge.render_context_markdown()
-        self.assertIn("ANTIGRAVITY <-> HARNESS CONTEXT PACKET", markdown)
+        self.assertIn("AI-HARNESS CONTEXT PACKET", markdown)
 
     @unittest.skipUnless(HAS_LIGHTGBM, "LightGBM not installed")
     def test_runner_lightgbm_probe_and_metrics_family(self):

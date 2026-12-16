@@ -206,10 +206,11 @@ class WorkspaceActionsMixin:
             output_config=output_config,
             project_root=proj_root,
         )
-        self._refresh_task_context()
-        self.comp_state.state["gates"]["spec_confirmed"] = False
-        self.comp_state.state["gates"]["data_risks_confirmed"] = False
-        self.comp_state.save()
+        # This action can initialize a different project. Keep the caller's approvals.
+        from pathlib import Path
+
+        if Path(proj_root).resolve() == self.project_root:
+            self._refresh_task_context()
         return ActionObservation(
             step_index=call.step_index,
             action=act,

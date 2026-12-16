@@ -79,13 +79,13 @@ class TestAgentBridge(unittest.TestCase):
 
     def test_context_packet_and_markdown(self) -> None:
         pkt = self.bridge.get_context_packet()
-        self.assertEqual(pkt["runtime_owner"], "Antigravity (IDE)")
+        self.assertEqual(pkt["runtime_owner"], "calling agent")
         self.assertIn("competition_hud", pkt)
         self.assertIn("ucb_recommendation", pkt)
         self.assertIn("available_typed_actions", pkt)
 
         md = self.bridge.render_context_markdown()
-        self.assertIn("ANTIGRAVITY <-> HARNESS CONTEXT PACKET", md)
+        self.assertIn("AI-HARNESS CONTEXT PACKET", md)
         self.assertIn("Typed Bridge Actions", md)
 
     def test_create_experiment_passes_grounding_gate(self) -> None:
@@ -278,12 +278,12 @@ class TestAgentBridge(unittest.TestCase):
             d_dir = t_dir / "dataset"
             d_dir.mkdir(parents=True)
             df = pd.DataFrame(
-                {"id": [1, 2, 3], "feat": ["a", "b", "c"], "target": [0, 1, 0]}
+                {"id": [1, 2, 3, 4], "feat": ["a", "b", "c", "d"], "target": [0, 1, 0, 1]}
             )
             df.to_csv(d_dir / "train.csv", index=False)
             doc_file = t_dir / "TASK.md"
             doc_file.write_text(
-                "- **Competition Name**: Bridge Boot Test\n- **Target Columns**: target\n",
+                "- **Competition Name**: Bridge Boot Test\n- **Target Columns**: target\n- **Primary Metric**: accuracy\n",
                 encoding="utf-8",
             )
 

@@ -294,6 +294,8 @@ def validate_task(config_path: Path, root: Path) -> Dict[str, Any]:
         train_path = (root / train_rel) if not Path(train_rel).is_absolute() else Path(train_rel)
         if train_path.is_file():
             info["train_rows"] = _train_row_count(train_path)
+            if info["train_rows"] is None:
+                warnings.append("Could not determine train_rows. Check the data file and format before running.")
         elif train_path.is_dir():
             table_suffixes = {".tsv", ".csv", ".parquet", ".pq", ".feather", ".jsonl", ".json"}
             tables = [item.name for item in train_path.iterdir() if item.is_file()
@@ -404,6 +406,15 @@ def validate_task(config_path: Path, root: Path) -> Dict[str, Any]:
 
 def _train_row_count(path: Path) -> Optional[int]:
     try:
+        if path.suffix.lower() in {".tsv", ".tab", ".csv"}:
+            import pandas as pd
+
+            sep = "," if path.suffix.lower() == ".csv" else "\t"
+            with pd.read_csv(path, sep=sep, usecols=[0], chunksize=50000) as chunks:
+                return sum(len(chunk) for chunk in chunks)
+        if path.suffix.lower() in {".jsonl", ".ndjson"}:
+            with path.open("rb") as stream:
+                return sum(1 for line in stream if line.strip())
         import pyarrow.parquet as pq
 
         return pq.ParquetFile(path).metadata.num_rows

@@ -39,11 +39,20 @@ def build_parser() -> argparse.ArgumentParser:
     clean.add_argument("--archive", action="store_true", help="Verify a legacy ZIP backup before deletion")
     clean.add_argument("--yes", "-y", action="store_true", help="Skip interactive confirmation")
 
+    onboard = subparsers.add_parser("onboard", help="Inspect a competition workspace without changing it")
+    onboard.add_argument("--project-root", default=".")
+    onboard.add_argument("--mode", choices=("auto", "observe", "integrate", "bootstrap"), default="auto")
+    onboard.add_argument("--metrics-dir", help="Workspace directory containing external metrics.json files")
+    onboard.add_argument("--watch", type=int, metavar="SECONDS", help="Observe changes until interrupted (JSON lines)")
+    onboard.add_argument("--dataset", default="dataset")
+    onboard.add_argument("--context", default="docs/TASK.md", help="Local structured task description")
+    onboard.add_argument("--output", default="configs/task.yaml", help="Proposed task path for bootstrap preview")
     attach = subparsers.add_parser("attach", help="Attach the installed harness to a task workspace")
     attach.add_argument("--project-root", default=".", help="Task repository root")
     attach.add_argument("--task-config", default="configs/task.yaml", help="Task specification YAML")
     attach.add_argument("--plugin", default=None, help="Installed task-plugin entry point ID")
     attach.add_argument("--force", action="store_true", help="Replace the AI-Harness manifest and skill")
+    attach.add_argument("--local-only", action="store_true", help="Only add missing workspace files. Skip global skills and host hooks.")
 
     subparsers.add_parser("plugins", help="List installed task plugins")
 
@@ -461,8 +470,45 @@ def _clean_command(args) -> int:
     return 2 if any(i["status"] == "refused" for i in results) else 0
 
 
+def _run_onboard(args) -> int:
+    from harness.onboarding import discover_workspace
+
+    try:
+        if args.watch is not None and (args.mode != "observe" or args.watch < 1):
+            raise ValueError("--watch requires --mode observe and a positive number of seconds.")
+        report = discover_workspace(args.project_root, mode=args.mode, metrics_dir=args.metrics_dir)
+        if args.watch and report["workspace"] != "framework":
+            import time
+
+            previous = None
+            while True:
+                report["external_scope"]["refresh"] = {"interval_seconds": args.watch}
+                if report != previous:
+                    print(json.dumps(report, ensure_ascii=False), flush=True)
+                    previous = report
+                time.sleep(args.watch)
+                report = discover_workspace(args.project_root, mode=args.mode, metrics_dir=args.metrics_dir)
+        if args.mode == "bootstrap" and report["workspace"] != "framework":
+            from tools.bootstrap_task import bootstrap_competition_task
+
+            report["draft"] = bootstrap_competition_task(
+                dataset_dir=args.dataset, context_file=args.context, output_config=args.output,
+                project_root=args.project_root, preview=True,
+            )
+            report["next_action"] = report["draft"]["next_action"]
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"status": "REVIEW_REQUIRED", "read_only": True, "reason": str(exc)}))
+        return 2
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 2 if report["workspace"] == "framework" else 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "onboard":
+        return _run_onboard(args)
     if args.command == "clean":
         return _clean_command(args)
     if args.command != "plugins":
@@ -710,6 +756,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
 
     if args.command == "attach":
+        from harness.onboarding import is_framework
+
+        if is_framework(Path(args.project_root).expanduser().resolve()) and args.task_config == "configs/task.yaml":
+            print("This is the framework checkout. Run ai-harness onboard --project-root <competition-dir>.")
+            return 2
         installed_ids = {plugin["id"] for plugin in list_task_plugins()}
         requested_plugin = args.plugin or "default"
         if requested_plugin not in installed_ids:
@@ -719,14 +770,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             return 2
         try:
-            result = attach_project(
-                project_root=Path(args.project_root),
-                task_config=args.task_config,
-                plugin_id=args.plugin,
-                force=args.force,
-            )
+            if args.local_only:
+                from harness.onboarding import attach_local
+
+                if args.force:
+                    raise ValueError("--local-only preserves existing files. Omit --force.")
+                result = attach_local(args.project_root, args.task_config, args.plugin)
+            else:
+                result = attach_project(
+                    project_root=Path(args.project_root),
+                    task_config=args.task_config,
+                    plugin_id=args.plugin,
+                    force=args.force,
+                )
         except (FileExistsError, FileNotFoundError, ValueError) as exc:
-            print(f"Attach failed: {exc}")
+            print(f"Attach failed: {exc}. Inspect first with ai-harness onboard --project-root <competition-dir>.")
             return 2
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
