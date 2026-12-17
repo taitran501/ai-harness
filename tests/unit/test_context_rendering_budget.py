@@ -1,10 +1,17 @@
 import copy
 import unittest
+from unittest import mock
 
 from harness.agent_bridge import _render_compact_context
 
 
 class ContextRenderingBudgetTests(unittest.TestCase):
+    def test_pair_actions_discoverable_once_two_runs_are_verified(self):
+        for count in (0, 1, 2):
+            output = _render_compact_context({"research_memory": {"verified_run_count": count}})
+            for action in ("compare_experiments", "inspect_episode", "check_regressions"):
+                self.assertEqual(action in output, count >= 2)
+
     def test_review_and_approval_follow_verified_state(self):
         hud = {"where_am_i": {"total_experiments": 1},
                "what_is_blocking_me": [{"code": "TASK_SPEC_REVIEW_REQUIRED"}],
@@ -71,3 +78,30 @@ class ContextRenderingBudgetTests(unittest.TestCase):
         output = _render_compact_context(promoted)
         self.assertIn("Verified incumbent: exp_004", output)
         self.assertNotIn("locked baseline anchor", output)
+
+    def test_unresolved_gate_rejections_reach_the_hud(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from harness.agent_bridge import _recent_gate_rejections
+        from harness.submission_gate import SubmissionGateError, record_gate_rejection
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".ai-harness").mkdir()
+            for code in ("KERNEL_VERSION_NOT_COMPLETE", "PAYLOAD_EVIDENCE_MISMATCH"):
+                record_gate_rejection(root, "comp", SubmissionGateError(code, "detail"), file_name="submission.csv",
+                                      dry_run=False, exp_id="e1", kernel="o/k", kernel_version="2")
+            (root / ".ai-harness/submission_gate_rejections.jsonl").open("a").write("not json\n")
+            rows = _recent_gate_rejections(root)
+            self.assertEqual([row["code"] for row in rows], ["KERNEL_VERSION_NOT_COMPLETE", "PAYLOAD_EVIDENCE_MISMATCH"])
+            output = _render_compact_context({"recent_gate_rejections": rows})
+            self.assertIn("Submission gate refused 2 recent dispatch attempt(s); last: PAYLOAD_EVIDENCE_MISMATCH", output)
+            self.assertIn("never submit through raw provider APIs", output)
+            event = {"event": "prepared", "competition": "comp", "timestamp": "9999-01-01T00:00:00+00:00"}
+            with mock.patch("harness.dispatch_audit.read_submission_events", return_value=[event]):
+                self.assertEqual(_recent_gate_rejections(root), [])
+            other = dict(event, competition="other")
+            with mock.patch("harness.dispatch_audit.read_submission_events", return_value=[other]):
+                self.assertEqual(len(_recent_gate_rejections(root)), 2)
+        self.assertNotIn("Submission gate refused", _render_compact_context({}))
+        json.dumps(rows)

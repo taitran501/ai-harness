@@ -14,7 +14,7 @@ from harness.episode_comparison import compare_experiments
 from harness.episode_trace import first_difference, write_episode_trace
 from harness.project import HarnessProject
 from harness.task_spec import load_active_task_spec
-from tests.fixtures import make_workspace, make_submission_evidence, workspace_with_verified_pair
+from tests.fixtures import make_submission_evidence, workspace_with_verified_pair
 from tools.agent_bridge_cli import main
 
 
@@ -91,70 +91,26 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(first_difference([["input", "a"]], [])["candidate_stage"], None)
 
 
-SCRIPT = """
-import os, csv, json
-from pathlib import Path
-from harness.script_validation import load_validation_manifest
-from harness.episode_trace import write_episode_trace
-
-ids = [i for p in load_validation_manifest()['partitions'] for i in p['validation_ids']]
-candidate = os.environ['HARNESS_EXP_ID'] == 'candidate'
-traces = []
-with (Path(os.environ['HARNESS_EXP_DIR']) / 'oof_predictions.csv').open('w', newline='') as f:
-    writer = csv.writer(f)
-    writer.writerow(['id', 'pred_calls'])
-    for i in reversed(ids):
-        calls = [{'name':'lookup', 'args':{'secret':'private value'}}] * (int(i) % 3 if candidate else 0)
-        writer.writerow([i, json.dumps(calls)])
-        traces.append((i, [('input', 'sensitive input'), ('output', calls), ('stop', len(calls))]))
-write_episode_trace(traces)
-with (Path(os.environ['HARNESS_EXP_DIR']) / 'test_predictions.csv').open('w', newline='') as f:
-    writer = csv.writer(f)
-    writer.writerow(['id', 'pred_calls'])
-    writer.writerow([42, json.dumps([{'name':'x'}] if candidate else [])])
-    writer.writerow([41, '[]'])
-"""
-
-SCORER = """
-def evaluate(truth, predictions):
-    scores = {str(i): float(len(calls) == int(label)) for i, label, calls in
-              zip(truth.id, truth.label, predictions['pred_calls'])}
-    return {'primary_score': sum(scores.values()) / len(scores), 'episode_scores': scores}
-"""
-
-
 class InteractiveScriptTests(unittest.TestCase):
     def test_script_smoke_and_full_pair(self):
         from harness.runner import UniversalRunner
 
         with tempfile.TemporaryDirectory() as tmp:
-            task = {"task": {
-                "name": "Script agent", "id": "agent", "task_type": "interactive_agent",
-                "primary_metric": "episode_score", "direction": "maximize",
-                "data": {"id_column": "id", "train_path": "dataset/train.csv", "fold_column": "fold",
-                         "test_path": "dataset/test.csv"},
-                "validation": {"strategy": "kfold", "num_folds": 2},
-                "subtasks": {"calls": {"column": "label", "task_type": "interactive_agent"}},
-                "paths": {"metrics_evaluator": "episode_metric:evaluate"},
-            }}
-            root, config = make_workspace(root_path=Path(tmp), task=task,
-                train_csv="id,label,fold\n" + "".join(f"{i},{i%3},{i%2}\n" for i in range(12)))
-            (root / "predict.py").write_text(SCRIPT, encoding="utf-8")
-            (root / "dataset/test.csv").write_text("id\n41\n42\n", encoding="utf-8")
-            (root / "episode_metric.py").write_text(SCORER, encoding="utf-8")
-            source = str(Path(__file__).resolve().parents[2])
-            for name in ("smoke", "control", "candidate"):
-                probe = name == "smoke"
+            import yaml
+            from harness.onboarding import attach_local
+
+            source = Path(__file__).resolve().parents[2]
+            root = Path(tmp)
+            shutil.copytree(source / "examples/interactive_agent", root, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns(".ai-harness", ".agents", "__pycache__"))
+            attach_local(root, "configs/task.yaml", None)
+            for name, probe in (("control", True), ("control", False), ("candidate", False)):
                 args = SimpleNamespace(project_root=str(root), task_config=None,
                                        fold=0 if probe else None, debug=probe, probe_samples=None)
-                cfg = {"experiment": {"id": name, "branch": "baseline", "parent_id": None,
-                                      "problem_addressed": "Check episode alignment",
-                                      "hypothesis": "The scripted baseline predicts empty actions",
-                                      "intervention": "Change the script action count"},
-                       "execution": {"mode": "script", "entrypoint": "predict.py"},
-                       "paths": task["task"]["paths"]}
-                with patch.dict(os.environ, {"PYTHONPATH": source}):
-                    runner = UniversalRunner(cfg, f"{name}.yaml", args)
+                config = root / f"configs/{name}.yaml"
+                cfg = yaml.safe_load(config.read_text(encoding="utf-8"))
+                with patch.dict(os.environ, {"PYTHONPATH": str(source)}):
+                    runner = UniversalRunner(cfg, str(config), args)
                     runner.run()
                 self.assertEqual(runner.run_kind, "probe" if probe else "full")
             report = action(root, "compare_experiments")
@@ -164,12 +120,18 @@ class InteractiveScriptTests(unittest.TestCase):
                                                 pair / "control/test_predictions.csv")
             self.assertEqual(preflight["similarity"]["changed_rows"], 1)
             self.assertEqual(preflight["verdict"], "REQUIRES_PAIRED_GAIN")
-            self.assertEqual(report["outcomes"], {"improved": 8, "regressed": 0, "tied": 4})
-            self.assertEqual(report["first_difference_by_stage"], {"output": 8})
-            self.assertEqual(report["trace_coverage"], {"matched": 4, "changed": 8})
+            self.assertEqual(report["outcomes"], {"improved": 6, "regressed": 3, "tied": 3})
+            self.assertEqual(report["first_difference_by_stage"], {"output": 9})
+            self.assertEqual(report["trace_coverage"], {"matched": 3, "changed": 9})
+            result = action(root, "check_regressions", "--param-file", "groups.json")
+            self.assertEqual(result["overall_gain"], .25)
+            groups = result["groups"]
+            self.assertEqual(groups[0]["status"], "regression")
+            self.assertEqual(groups[1]["status"], "within_limit")
+            self.assertEqual(groups[2]["status"], "insufficient_units")
             detail = action(root, "inspect_episode", "--episode-id", "1")
             self.assertEqual(detail["episode"]["trace"]["step"], 1)
-            self.assertNotIn("private value", json.dumps(detail))
+            self.assertNotIn("demo-key", json.dumps(detail))
             traces = (runner.final_exp_dir / "episode_trace.jsonl").read_text()
-            self.assertNotIn("sensitive input", traces)
-            self.assertNotIn("private value", traces)
+            self.assertNotIn("demo-input", traces)
+            self.assertNotIn("demo-key", traces)

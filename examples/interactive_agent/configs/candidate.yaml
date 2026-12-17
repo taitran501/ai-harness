@@ -1,0 +1,12 @@
+experiment:
+  id: candidate
+  branch: baseline
+  parent_id: null
+  problem_addressed: Detect changes hidden by the average episode score
+  hypothesis: The active group improves while quiet episodes regress
+  intervention: Replay the candidate arm of fixed synthetic observations
+execution:
+  mode: script
+  entrypoint: predict.py
+paths:
+  metrics_evaluator: episode_metric:evaluate

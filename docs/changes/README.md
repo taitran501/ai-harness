@@ -16,6 +16,9 @@ index below — before committing. Newer at the top.
 | Date | Change | PR | File |
 |------|--------|----|------|
 | 2026-12-17 | Show the locked baseline anchor in the HUD and use English phase and data-risk text | [#164](https://github.com/taitran501/ai-harness/pull/164) | [hud-baseline-anchor](hud-baseline-anchor.md) |
+| 2026-12-17 | Submit a completed kernel version's output through the gate and log refusals | [#163](https://github.com/taitran501/ai-harness/pull/163) | [kernel-output-submission](kernel-output-submission.md) |
+| 2026-12-17 | Resolve the Claude Code guard hook from the project root | [#162](https://github.com/taitran501/ai-harness/pull/162) | [hook-project-dir](hook-project-dir.md) |
+| 2026-12-16 | Check paired regressions on declared validation groups | [#161](https://github.com/taitran501/ai-harness/pull/161) | [group-regression-checks](group-regression-checks.md) |
 | 2026-12-16 | Compare sealed runs and inspect individual validation episodes | Pending | [episode-comparison](episode-comparison.md) |
 | 2026-12-16 | Attach interactive tasks and compare structured predictions | Pending | [interactive-preflight](interactive-preflight.md) |
 | 2026-12-16 | Start from a read-only competition inventory and review task setup | Pending | [workspace-onboarding](workspace-onboarding.md) |
