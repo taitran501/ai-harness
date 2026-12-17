@@ -483,6 +483,8 @@ def generate_skill_content(
         "",
         "The kernel slug is derived as `<owner>/<task_slug>-<exp_id>` (same rule as dispatch) — pass `--exp <exp_id>` or an explicit `--kernel-slug owner/title` instead of guessing.",
         "",
+        "If `wait_cloud_job` reports `provider_status` AUTH_ERROR/POLL_LOST, the kernel is still running on Kaggle: run `kaggle auth login`, then call `wait_cloud_job --job-id <job_id>` again. For a Kaggle job already marked FAILED after lost polling, add `--reattach`; the harness reopens it only if Kaggle shows the kernel alive or complete. Never write a watcher script or pull outputs into `.ai-harness/artifacts` by hand.",
+        "",
         "**Submission dispatch & score polling (endgame — harness-native, not raw CLI):**",
         "",
         "```bash",

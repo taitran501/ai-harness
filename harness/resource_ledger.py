@@ -98,3 +98,22 @@ def terminal(
             ),
         )
     return True
+
+
+def reopen(path, job_id):
+    """Reopen the terminal reservation of a reattached cloud job.
+
+    A job wrongly closed as FAILED (local polling lost a still-running remote
+    kernel) is reattached once the provider confirms it is alive. Its row is
+    set back to RESERVED so the eventual real terminal state records the true
+    wall time and GPU usage instead of the truncated failure. Returns the
+    number of rows reopened.
+    """
+    reopened = 0
+    with transaction(path, {"reservations": {}}) as ledger:
+        for row in ledger["reservations"].values():
+            if row.get("job_id") == job_id and row.get("status") in {"FAILED"}:
+                row.update(status="RESERVED", wall_seconds=None, gpu_hours=None,
+                           reopened=int(row.get("reopened") or 0) + 1)
+                reopened += 1
+    return reopened

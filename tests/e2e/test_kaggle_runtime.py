@@ -409,9 +409,11 @@ class KaggleRuntimeTests(unittest.TestCase):
             with self.subTest(raw=raw), patch("harness.templates.kaggle_template.subprocess.run",
                 return_value=Mock(returncode=0, stdout=f'{slug} has status "{raw}"', stderr="")):
                 self.assertEqual(KaggleKernelManager.get_kernel_status(self.exp_id, slug)["status"], expected)
-        with patch("harness.templates.kaggle_template.subprocess.run",
-            return_value=Mock(returncode=1, stdout='has status "complete"', stderr="403 Forbidden")):
-            self.assertEqual(KaggleKernelManager.get_kernel_status(self.exp_id, slug)["status"], "ERROR")
+        # A failed CLI call is never completion; rejected credentials are AUTH_ERROR.
+        for stderr, expected in [("403 Forbidden", "AUTH_ERROR"), ("Connection reset by peer", "ERROR")]:
+            with self.subTest(stderr=stderr), patch("harness.templates.kaggle_template.subprocess.run",
+                return_value=Mock(returncode=1, stdout='has status "complete"', stderr=stderr)):
+                self.assertEqual(KaggleKernelManager.get_kernel_status(self.exp_id, slug)["status"], expected)
 
     def test_dispatch_uses_submitted_id_and_cli_can_be_in_a_separate_environment(self):
         from harness.cloud_runner import run_via_kaggle
