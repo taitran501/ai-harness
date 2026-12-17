@@ -1,0 +1,95 @@
+# Quality gates for the ai-harness framework repo (AGENTS.md §4).
+#
+# - lint: the canonical ruff gate (ruff.toml selects F, E7, W605).
+# - fast: `python tools/run_tests.py --fast` on Linux and Windows. Quick
+#   feedback on every PR; skips the slow/e2e modules.
+# - full: `python tools/run_tests.py` (all modules) on Linux and Windows.
+#   Runs in parallel with the fast tier; it is the merge gate.
+#
+# The suite needs no credentials and makes no real network calls (only
+# localhost servers started by the tests). No secrets are configured here.
+# tools/run_tests.py drops every HARNESS_* / AI_HARNESS_* variable before
+# running, so HARNESS_FRAMEWORK_DIR is never set for the tests.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # Pinned so a new ruff release cannot turn the gate red on its own.
+      - run: pip install "ruff==0.16.2"
+      - run: ruff check harness/ tools/ tests/
+
+  tests:
+    name: ${{ matrix.tier }} tier (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.tier == 'full' && 60 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        tier: [fast, full]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # `cloud` brings kaggle/kagglesdk/requests: the Kaggle and Codabench
+      # client tests construct a real (credential-less) client and patch
+      # `requests`. No provider credentials are configured or needed.
+      - name: Install package with test and cloud extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,cloud]"
+      # Windows runners set TEMP to the 8.3 short path C:\Users\RUNNER~1\...
+      # The harness resolves paths (RUNNER~1 -> runneradmin) and rejects or
+      # mismatches the short form, so give the suite a long-path temp dir.
+      - name: Use a long-path temp directory (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=${{ runner.temp }}" >> "$GITHUB_ENV"
+          echo "TMP=${{ runner.temp }}" >> "$GITHUB_ENV"
+      # Several tests create throwaway git repositories and commit to them.
+      - name: Configure git identity for test repositories
+        run: |
+          git config --global user.name "ai-harness-ci"
+          git config --global user.email "ai-harness-ci@users.noreply.github.com"
+          git config --global init.defaultBranch main
+      - name: Run ${{ matrix.tier }} tier
+        run: |
+          if [ "${{ matrix.tier }}" = "fast" ]; then
+            python tools/run_tests.py --fast
+          else
+            python tools/run_tests.py
+          fi
