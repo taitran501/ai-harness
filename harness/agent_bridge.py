@@ -1853,6 +1853,7 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
         "candidate_preflight": "_handle_research_memory_group",
         "compare_experiments": "_handle_research_memory_group",
         "inspect_episode": "_handle_research_memory_group",
+        "check_regressions": "_handle_research_memory_group",
         "validate_candidate_pitch": "_handle_research_memory_group",
         "reconcile_submissions": "_handle_research_memory_group",
         "acknowledge_external_submissions": "_handle_research_memory_group",

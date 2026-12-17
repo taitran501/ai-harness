@@ -40,6 +40,9 @@ flushes redirected Python stdout/stderr; managed Python subprocesses use `-u`.
 
 ## Quick start
 
+For a local walkthrough, [replay 12 synthetic agent episodes](examples/interactive_agent/README.md).
+Use the CLI to find a group that regresses even though the average improves.
+
 ### CLI Installation
 
 Install globally using `uv` (recommended):

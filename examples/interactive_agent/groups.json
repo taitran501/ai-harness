@@ -1,0 +1,9 @@
+{
+  "baseline": "control",
+  "candidate": "candidate",
+  "groups": [
+    {"name": "quiet", "where": {"segment": "quiet"}, "min_units": 3, "max_drop": 0.05},
+    {"name": "active", "where": {"segment": "active"}, "min_units": 3, "max_drop": 0.05},
+    {"name": "other", "where": {"segment": "other"}, "min_units": 5, "max_drop": 0.05}
+  ]
+}

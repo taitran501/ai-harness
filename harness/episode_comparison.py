@@ -24,9 +24,12 @@ def _scores(run, spec, ids):
           and not run["manifest"].get("custom_scorer_sha256")
           and run["context"].plugin_id == "default"):
         target, sub = next(iter(spec.subtasks.items()))
-        if sub.task_type not in {"binary_classification", "multiclass_classification"}:
+        if sub.condition or sub.task_type not in {"binary_classification", "multiclass_classification"}:
             return None, None
-        scores = (run["truth"][sub.column] == run["frame"][f"pred_{target}"]).astype(int).tolist()
+        from harness.evaluation import _normalize_class_array
+        actual = _normalize_class_array(run["truth"][sub.column or target].to_numpy())
+        predicted = _normalize_class_array(run["frame"][f"pred_{target}"].to_numpy())
+        scores = (actual == predicted).astype(int).tolist()
         source = "accuracy"
     else:
         return None, None
