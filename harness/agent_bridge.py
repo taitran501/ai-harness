@@ -74,6 +74,34 @@ SESSION_ADDITIVE_PATHS = frozenset(
 ) | {("consecutive_rejections",)}
 
 
+def _recent_gate_rejections(project_root, limit=3):
+    """Unresolved refused dispatch attempts, newest last, so a resumed agent sees them.
+
+    A refusal followed by a later governed dispatch of the same competition is
+    (the gate authorized it) is considered resolved and is no longer surfaced.
+    """
+    from harness.dispatch_audit import read_submission_events
+    from harness.submission_gate import read_gate_rejections
+    try:
+        rows = read_gate_rejections(project_root)
+    except OSError:
+        return []
+    try:
+        events = read_submission_events(project_root)
+    except (OSError, ValueError):
+        events = []
+    resolved = {}
+    for event in events:
+        if event.get("event") not in {"prepared", "submitted", "reconciled"}:
+            continue
+        competition, stamp = event.get("competition"), str(event.get("timestamp") or "")
+        resolved[competition] = max(resolved.get(competition, ""), stamp)
+    rows = [row for row in rows if str(row.get("timestamp") or "") > resolved.get(row.get("competition"), "")]
+    rows = rows[-limit:]
+    keys = ("timestamp", "competition", "code", "exp_id", "kernel", "kernel_version", "dry_run")
+    return [{key: row.get(key) for key in keys} for row in rows]
+
+
 class _AgentBridgeMeta(type):
     """Metaclass that routes class-level typed-action lookups to actionable guidance.
 
@@ -1184,6 +1212,7 @@ class AgentBridge(ActionHandlerMixin, metaclass=_AgentBridgeMeta):
             "parent_diagnostics_bottlenecks": bottlenecks,
             "idea_graveyard": graveyard,
             "recent_submissions": recent_submissions,
+            "recent_gate_rejections": _recent_gate_rejections(self.project_root),
             "workspace_hygiene": workspace_hygiene,
             "reconciliation_report": _load_reconciliation_report(self.project_root),
             "research_memory": self._research_memory().context(

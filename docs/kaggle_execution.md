@@ -231,6 +231,25 @@ ai-harness submission watch <competition> <ref> --timeout 1800 --poll 15
 ai-harness submission latest <competition>
 ```
 
+For code competitions the file argument is the name of the output the kernel
+wrote under `/kaggle/working` (e.g. `submission.csv`), not a local path. The
+gate fetches that output from the named, completed kernel version itself
+(`--kernel-version` is required), stores it under
+`.ai-harness/kernel_outputs/<owner>__<slug>/v<N>/<sha256>/`, and authorizes the
+dispatch only if its bytes equal the submission built from the sealed run's
+test predictions (`--exp-id`). The receipt records the kernel, version and an
+`output_binding` digest, and Kaggle is asked to submit exactly that version.
+Refusal codes: `KERNEL_VERSION_REQUIRED`, `KERNEL_VERSION_NOT_COMPLETE`,
+`KERNEL_OUTPUT_MISSING`, `KERNEL_OUTPUT_UNAVAILABLE` (provider error or an SDK
+without version addressing), `INVALID_KERNEL_OUTPUT_NAME`,
+`PAYLOAD_EVIDENCE_MISMATCH` (the kernel did not reproduce the sealed run's
+predictions byte for byte).
+
+Every refused dispatch is appended to
+`.ai-harness/submission_gate_rejections.jsonl`, and refusals not yet followed
+by an authorized dispatch appear in the agent context HUD, so a resumed agent
+fixes the cause instead of reaching for raw provider APIs.
+
 `watch` uses adaptive polling (start at `--poll` seconds, grow 1.5x per round,
 cap at `--max-poll`) — the in-process equivalent of the native `--wait`. Every
 action prints a JSON payload (the dispatch ref, the status/score, or the best

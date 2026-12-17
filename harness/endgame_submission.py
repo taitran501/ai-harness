@@ -219,7 +219,8 @@ class KaggleLeaderboardTracker:
         provider_refs = [str(s.ref) for s in self._client.list_submissions(competition)]
         authorization = gate.authorize_dispatch(competition, file_name, exp_id=exp_id, rule_id=rule_id,
             user_approved=user_approved, approval_id=approval_id, kernel=kernel,
-            kernel_version=kernel_version, quota=quota, provider_refs=provider_refs, dry_run=dry_run, preflight_id=preflight_id)
+            kernel_version=kernel_version, quota=quota, provider_refs=provider_refs, dry_run=dry_run, preflight_id=preflight_id,
+            kernel_client=self._client if kernel or kernel_version else None)
         if dry_run:
             return authorization
         intent = authorization["intent"]

@@ -62,7 +62,8 @@ def consume_dispatch_permit(permit, *, file_name, competition, kernel=None, kern
     if not binding or time.monotonic() > binding["deadline"]:
         raise SubmissionGateError("EXPIRED_OR_CONSUMED_PERMIT")
     if (str(Path(file_name).resolve()) != binding["file_name"] or competition != binding["competition"] or
-        kernel != binding["kernel"] or kernel_version != binding["kernel_version"] or sha256(file_name) != binding["payload_sha256"]):
+        kernel != binding["kernel"] or (None if kernel_version is None else str(kernel_version)) != binding["kernel_version"]
+            or sha256(file_name) != binding["payload_sha256"]):
         raise SubmissionGateError("PERMIT_BINDING_MISMATCH")
     return binding
 
@@ -73,6 +74,42 @@ def _intent_states(events, competition):
         if event["competition"] == competition:
             latest[event["intent_id"]] = event
     return latest
+
+
+REJECTION_LOG = Path(".ai-harness") / "submission_gate_rejections.jsonl"
+
+
+def record_gate_rejection(project_root, competition, error, *, file_name=None, dry_run=False,
+                          exp_id=None, kernel=None, kernel_version=None):
+    """Append one refused dispatch attempt; logging never changes the refusal."""
+    try:
+        record = dict(schema_version=1, rejection_id="rejection-" + uuid.uuid4().hex, timestamp=utc_now(),
+                      competition=competition, code=error.code, message=str(error)[:500],
+                      file_name=str(file_name) if file_name is not None else None, exp_id=exp_id,
+                      kernel=kernel, kernel_version=None if kernel_version is None else str(kernel_version),
+                      dry_run=bool(dry_run))
+        path = Path(project_root) / REJECTION_LOG
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        pass
+
+
+def read_gate_rejections(project_root, limit=None):
+    """Read refused dispatch attempts, skipping malformed lines."""
+    path = Path(project_root) / REJECTION_LOG
+    if not path.is_file():
+        return []
+    records = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("code"):
+            records.append(record)
+    return records[-limit:] if limit else records
 
 
 class SubmissionGate:
@@ -283,9 +320,7 @@ class SubmissionGate:
 
     def evaluate(self, competition, file_name, *, exp_id=None, rule_id=None, user_approved=False,
                  approval_id=None, kernel=None, kernel_version=None, quota=None, max_spearman=None, provider_refs=None,
-                 preflight_id=None, _include_model_binding=False):
-        if kernel or kernel_version:
-            raise SubmissionGateError("UNVERIFIED_KERNEL_OUTPUT", "Exact completed kernel version/output binding is required; a local same-named file is insufficient.")
+                 preflight_id=None, kernel_client=None, _include_model_binding=False):
         script_guard = enforce_dispatch_script_guard(self.project.root)
         if script_guard["status"] == "blocked":
             sample = script_guard["findings"][0]
@@ -310,6 +345,14 @@ class SubmissionGate:
             gates = state.get("gates", {})
             if gates.get("freeze_locked") or gates.get("finalized"):
                 raise SubmissionGateError("COMPETITION_FROZEN")
+        kernel_binding = None
+        if kernel or kernel_version:
+            # A same-named local file proves nothing about a kernel version; the
+            # gate fetches that version's output and checks those bytes instead.
+            from harness.kernel_output_binding import bind_kernel_output
+            kernel_binding = bind_kernel_output(self.project.root, kernel_client, kernel=kernel,
+                                                kernel_version=kernel_version, file_name=file_name)
+            file_name = kernel_binding["path"]
         path, exp_id, predictions, evidence, model_binding = self._resolve_payload(file_name, exp_id=exp_id, user_approved=user_approved, preflight_id=preflight_id)
         preflight_receipt = None
         if preflight_id:
@@ -449,7 +492,11 @@ class SubmissionGate:
             purpose="promotion" if refs else "initial", status="fail" if reasons else "pass", workspace_id=digest(str(self.project.root)),
             task_id=self.spec.metadata.get("id") or self.spec.metadata.get("name", "task"), competition=competition, session_id=None,
             policy_sha256=digest(policy.to_dict()), comparison_identity_sha256=digest(evidence["identity"]),
-            payload=dict(kind="file", sha256=payload_hash, bytes=path.stat().st_size, filename=path.name, kernel=None, kernel_version=None, output_binding=None),
+            payload=dict(kind="kernel_output" if kernel_binding else "file", sha256=payload_hash, bytes=path.stat().st_size,
+                         filename=kernel_binding["output_name"] if kernel_binding else path.name,
+                         kernel=kernel_binding["record"]["kernel"] if kernel_binding else None,
+                         kernel_version=kernel_binding["record"]["kernel_version"] if kernel_binding else None,
+                         output_binding=kernel_binding["digest"] if kernel_binding else None),
             prediction_sha256=diversity["candidate_prediction_sha256"], evidence_sha256=evidence["evidence_sha256"],
             decision_evaluation_ids=evaluation_ids, diversity=diversity, history_snapshot_sha256=history_hash, approval=approval,
             stagnation_state_sha256=digest(states), quota_snapshot=quota_snapshot,
@@ -469,6 +516,17 @@ class SubmissionGate:
         return receipt, path, exp_id, predictions
 
     def authorize_dispatch(self, competition, file_name, *, dry_run=False, **options):
+        try:
+            return self._authorize_dispatch(competition, file_name, dry_run=dry_run, **options)
+        except SubmissionGateError as exc:
+            # A refusal is evidence too: the next agent must see what was blocked
+            # before it considers any route around the gate.
+            record_gate_rejection(self.project.root, competition, exc, file_name=file_name, dry_run=dry_run,
+                                  exp_id=options.get("exp_id"), kernel=options.get("kernel"),
+                                  kernel_version=options.get("kernel_version"))
+            raise
+
+    def _authorize_dispatch(self, competition, file_name, *, dry_run=False, **options):
         receipt, path, exp_id, predictions, model_binding = self.evaluate(
             competition, file_name, _include_model_binding=True, **options
         )
@@ -507,7 +565,9 @@ class SubmissionGate:
                        model_policy_digest=model_binding["model_policy_digest"],
                        model_compliance_status=model_binding["model_compliance_status"],
                        preflight_id=options.get("preflight_id"),
-                       kernel=None, kernel_version=None)
+                       kernel=receipt["payload"]["kernel"], kernel_version=receipt["payload"]["kernel_version"],
+                       kernel_output_name=receipt["payload"]["filename"] if receipt["payload"]["kernel"] else None,
+                       output_binding=receipt["payload"]["output_binding"])
         with workspace_lock(self.project.root / ".ai-harness"):
             from harness.macro_research import enforce_retrospective
             enforce_retrospective(self.project)
@@ -536,7 +596,7 @@ class SubmissionGate:
             ) != model_binding["model_policy_digest"]:
                 raise SubmissionGateError("MODEL_POLICY_CHANGED")
             _, _, _, _, current_model_binding = self._resolve_payload(
-                file_name, exp_id=exp_id, user_approved=True, preflight_id=options.get("preflight_id")
+                path, exp_id=exp_id, user_approved=True, preflight_id=options.get("preflight_id")
             )
             if any(
                 current_model_binding[key] != model_binding[key]
@@ -612,7 +672,8 @@ class SubmissionGate:
         matches = [s for s in client.list_submissions(intent["competition"]) if str(s.ref) == str(provider_ref)]
         # The outbound request carries an unpredictable durable intent marker.
         # A filename or manually supplied score alone never identifies that request.
-        if (not matches or getattr(matches[0], "file_name", None) != Path(intent["file_name"]).name or
+        expected_name = intent.get("kernel_output_name") or Path(intent["file_name"]).name
+        if (not matches or getattr(matches[0], "file_name", None) != expected_name or
             "[aih:" + intent_id + "]" not in str(getattr(matches[0], "description", ""))):
             raise SubmissionGateError("RECONCILIATION_UNVERIFIED")
         with workspace_lock(self.project.root / ".ai-harness"):

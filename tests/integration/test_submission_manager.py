@@ -1644,9 +1644,109 @@ class SubmissionGateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.authorize()
 
-    def test_kernel_output_requires_verified_version_binding(self):
+    def kernel_client(self, *, status="KernelWorkerStatus.COMPLETE", output=None, name="submission.csv"):
+        payload = self.payload.read_bytes() if output is None else output
+        calls = []
+
+        class Client:
+            def kernel_session_status(self, ref):
+                calls.append(("status", ref))
+                return SimpleNamespace(status=status, failure_message="")
+
+            def download_kernel_output(self, ref, path, file_pattern=None):
+                calls.append(("output", ref, file_pattern))
+                if payload is not False:
+                    (Path(path) / name).write_bytes(payload)
+                return [name]
+
+        client = Client()
+        client.calls = calls
+        return client
+
+    def test_kernel_output_requires_gate_fetched_version_binding(self):
         with self.assertRaisesRegex(SubmissionGateError, "UNVERIFIED_KERNEL_OUTPUT"):
             self.authorize(kernel="owner/kernel", kernel_version="3")
+        with self.assertRaisesRegex(SubmissionGateError, "KERNEL_VERSION_REQUIRED"):
+            self.authorize(kernel="owner/kernel", kernel_version=None, kernel_client=self.kernel_client())
+
+    def test_completed_kernel_version_output_is_bound_and_authorized(self):
+        client = self.kernel_client()
+        auth = self.gate.authorize_dispatch("fixture-comp", "submission.csv", exp_id="control", user_approved=True,
+                                            quota=self.quota, kernel="owner/kernel", kernel_version="3",
+                                            kernel_client=client)
+        payload = auth["receipt"]["payload"]
+        self.assertEqual((payload["kind"], payload["kernel"], payload["kernel_version"], payload["filename"]),
+                         ("kernel_output", "owner/kernel", "3", "submission.csv"))
+        self.assertRegex(payload["output_binding"], "^[a-f0-9]{64}$")
+        self.assertEqual(client.calls[0], ("status", "owner/kernel/3"))
+        self.assertEqual(client.calls[1][1], "owner/kernel/3")
+        stored = list((self.root / ".ai-harness/kernel_outputs/owner__kernel/v3").rglob("submission.csv"))
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0].read_bytes(), self.payload.read_bytes())
+        self.assertEqual(auth["intent"]["kernel_output_name"], "submission.csv")
+        schema = json.loads((SOURCE_ROOT / "harness/schemas/submission_gate_receipt.v2.schema.json").read_text())
+        Draft202012Validator(schema).validate(auth["receipt"])
+        with self.assertRaisesRegex(SubmissionGateError, "PERMIT_BINDING_MISMATCH"):
+            consume_dispatch_permit(auth["permit"], file_name=auth["intent"]["file_name"],
+                                    competition="fixture-comp", kernel="owner/kernel", kernel_version="4")
+
+    def test_incomplete_missing_or_different_kernel_output_is_refused_and_logged(self):
+        from harness.submission_gate import read_gate_rejections
+        cases = (
+            (self.kernel_client(status="KernelWorkerStatus.RUNNING"), "KERNEL_VERSION_NOT_COMPLETE"),
+            (self.kernel_client(output=False), "KERNEL_OUTPUT_MISSING"),
+            (self.kernel_client(output=b"id,label\n40,999\n"), "PAYLOAD_EVIDENCE_MISMATCH"),
+        )
+        for client, code in cases:
+            with self.subTest(code=code), self.assertRaisesRegex(SubmissionGateError, code):
+                self.gate.authorize_dispatch("fixture-comp", "submission.csv", exp_id="control", user_approved=True,
+                                             quota=self.quota, kernel="owner/kernel", kernel_version="3",
+                                             kernel_client=client)
+        rows = read_gate_rejections(self.root)
+        self.assertEqual([row["code"] for row in rows], [code for _, code in cases])
+        self.assertEqual({(row["kernel"], row["kernel_version"]) for row in rows}, {("owner/kernel", "3")})
+        self.assertFalse((self.root / ".ai-harness/submission_events.jsonl").exists())
+        with self.assertRaisesRegex(SubmissionGateError, "INVALID_KERNEL_OUTPUT_NAME"):
+            self.gate.authorize_dispatch("fixture-comp", "../submission.csv", exp_id="control", user_approved=True,
+                                         quota=self.quota, kernel="owner/kernel", kernel_version="3",
+                                         kernel_client=self.kernel_client())
+
+    def test_tracker_submits_the_kernel_output_name_for_the_bound_version(self):
+        payload = self.payload.read_bytes()
+        api = mock.Mock()
+        api.parse_kernel_string.side_effect = lambda ref: tuple(ref.split("/")) if ref.count("/") == 2 else (*ref.split("/"), None)
+
+        def output(ref, path, file_pattern=None, force=False, quiet=True):
+            (Path(path) / "submission.csv").write_bytes(payload)
+            return ["submission.csv"], ""
+
+        api.kernels_status.return_value = SimpleNamespace(status="COMPLETE")
+        api.kernels_output.side_effect = output
+        api.competition_submit_code.return_value = SimpleNamespace(ref=77, message="ok")
+        client = object.__new__(KaggleClient)
+        client.sdk = "kaggle"
+        client.get_submission_limits = lambda competition: self.quota
+        client.list_submissions = lambda competition: []
+        with mock.patch.object(KaggleClient, "_legacy_api_instance", return_value=api):
+            result = KaggleLeaderboardTracker(client=client).dispatch(
+                "fixture-comp", "submission.csv", "kernel v3", kernel="owner/kernel", kernel_version="3",
+                project_root=self.root, exp_id="control", user_approved=True)
+        self.assertEqual(result["ref"], 77)
+        args, kwargs = api.competition_submit_code.call_args
+        self.assertEqual(args[0], "submission.csv")
+        self.assertEqual((kwargs["kernel"], kwargs["kernel_version"]), ("owner/kernel", "3"))
+        api.kernels_status.assert_called_once_with("owner/kernel/3")
+
+    def test_sdk_without_version_addressing_cannot_bind_output(self):
+        api = mock.Mock()
+        api.parse_kernel_string.return_value = ("owner", "kernel")
+        client = object.__new__(KaggleClient)
+        with mock.patch.object(KaggleClient, "_legacy_api_instance", return_value=api):
+            with self.assertRaisesRegex(SubmissionGateError, "KERNEL_OUTPUT_UNAVAILABLE"):
+                self.gate.authorize_dispatch("fixture-comp", "submission.csv", exp_id="control", user_approved=True,
+                                             quota=self.quota, kernel="owner/kernel", kernel_version="3",
+                                             kernel_client=client)
+        api.kernels_status.assert_not_called()
 
     def test_remote_history_cannot_be_hidden_by_empty_local_registry(self):
         with self.assertRaisesRegex(SubmissionGateError, "HISTORY_INCOMPLETE"):
