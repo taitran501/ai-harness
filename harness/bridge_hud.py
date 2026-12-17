@@ -137,6 +137,8 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
                              "establish_baseline_anchor --baseline-id " + clip(baseline["id"], 90))
     elif not frozen and not active and action:
         permitted.append("Gate-checked next: " + clip(action, 130))
+    if isinstance(memory.get("verified_run_count"), int) and memory["verified_run_count"] >= 2:
+        permitted.append("Compare verified runs: compare_experiments, inspect_episode, check_regressions.")
     permitted.append("Typed Bridge Actions: inspect_experiment, inspect_diagnostics, search_research_memory.")
     if packet.get("refresh_required"):
         permitted.append("Derived state needs refresh: ai-harness-agent --project-root . refresh-context")

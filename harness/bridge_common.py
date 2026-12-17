@@ -78,6 +78,7 @@ class TypedActionName(str, Enum):
     CANDIDATE_PREFLIGHT = "candidate_preflight"
     COMPARE_EXPERIMENTS = "compare_experiments"
     INSPECT_EPISODE = "inspect_episode"
+    CHECK_REGRESSIONS = "check_regressions"
     VALIDATE_CANDIDATE_PITCH = "validate_candidate_pitch"
     RECONCILE_SUBMISSIONS = "reconcile_submissions"
     ACKNOWLEDGE_EXTERNAL_SUBMISSIONS = "acknowledge_external_submissions" 
@@ -98,6 +99,7 @@ DEFAULT_ACTION_APPROVAL_TIERS: Dict[str, str] = {
     "candidate_preflight": ApprovalTier.AUTO.value,
     "compare_experiments": ApprovalTier.AUTO.value,
     "inspect_episode": ApprovalTier.AUTO.value,
+    "check_regressions": ApprovalTier.AUTO.value,
     "validate_candidate_pitch": ApprovalTier.AUTO.value,
     "reconcile_submissions": ApprovalTier.AUTO.value,
     TypedActionName.LIST_MODEL_ASSETS.value: ApprovalTier.AUTO.value,
@@ -674,6 +676,16 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "required": ["path", "content", "insight_id"],
         "optional": {},
         "description": "Writes an experiment configuration with insight tracking.",
+    },
+    "check_regressions": {
+        "summary": "Check declared validation groups for paired regressions.",
+        "required": ["baseline", "candidate", "groups"],
+        "optional": {"partition": "oof", "unit_column": None, "confidence_level": 0.95,
+                     "resamples": 2000, "seed": 42},
+        "parameter_types": {"baseline": "string", "candidate": "string", "unit_column": "string",
+                            "confidence_level": "finite_float", "resamples": "int", "seed": "int"},
+        "description": "Each group needs name, where (truth column filters), min_units and max_drop. "
+                       "Use --param-file. This diagnostic cannot authorize promotion.",
     },
     "compare_experiments": {
         "summary": "Compare verified predictions and the earliest recorded difference per ID.",

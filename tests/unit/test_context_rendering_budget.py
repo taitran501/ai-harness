@@ -6,6 +6,12 @@ from harness.agent_bridge import _render_compact_context
 
 
 class ContextRenderingBudgetTests(unittest.TestCase):
+    def test_pair_actions_discoverable_once_two_runs_are_verified(self):
+        for count in (0, 1, 2):
+            output = _render_compact_context({"research_memory": {"verified_run_count": count}})
+            for action in ("compare_experiments", "inspect_episode", "check_regressions"):
+                self.assertEqual(action in output, count >= 2)
+
     def test_review_and_approval_follow_verified_state(self):
         hud = {"where_am_i": {"total_experiments": 1},
                "what_is_blocking_me": [{"code": "TASK_SPEC_REVIEW_REQUIRED"}],

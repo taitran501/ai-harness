@@ -1,0 +1,13 @@
+id,label,fold,segment
+0,0,0,quiet
+1,0,1,quiet
+2,0,0,quiet
+3,1,1,active
+4,2,0,active
+5,1,1,active
+6,2,0,active
+7,1,1,active
+8,2,0,active
+9,0,1,other
+10,0,0,other
+11,0,1,other

@@ -21,7 +21,9 @@ class InteractivePreflight(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        self.enterContext(patch.dict(os.environ, {"GEMINI_SKILLS_DIR": str(self.root / "isolated")}))
+        skills = patch.dict(os.environ, {"GEMINI_SKILLS_DIR": str(self.root / "isolated")})
+        skills.start()
+        self.addCleanup(skills.stop)
         self.task = {"task": {
             "name": "Episode test", "task_type": "interactive_agent",
             "id_column": "id", "primary_metric": "episode_score",
