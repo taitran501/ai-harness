@@ -206,56 +206,56 @@ class CompetitionStateMachine:
                 "id": "setup",
                 "title": "1. Competition Setup",
                 "short_title": "Setup",
-                "question": f"Harness đã hiểu quy tắc & cấu trúc của '{self.spec.get('name', 'Competition')}' như thế nào?",
+                "question": f"How does the harness understand the rules and structure of '{self.spec.get('name', 'Competition')}'?",
             },
             {
                 "index": 2,
                 "id": "understand",
                 "title": "2. Data & Problem Understanding",
                 "short_title": "Understand",
-                "question": "Dữ liệu hiện tại có rủi ro rò rỉ hoặc mất cân bằng nào cần xác nhận?",
+                "question": "Which leakage or imbalance risks in the current data need confirmation?",
             },
             {
                 "index": 3,
                 "id": "baseline",
                 "title": "3. Baseline Anchor",
                 "short_title": "Baseline",
-                "question": f"Điểm xuất phát chuẩn ({self.spec.get('primary_metric', 'Score')}) để làm mỏ neo là gì?",
+                "question": f"What is the verified starting point ({self.spec.get('primary_metric', 'Score')}) to anchor comparisons?",
             },
             {
                 "index": 4,
                 "id": "experiment",
                 "title": "4. Experiment Loop",
                 "short_title": "Experiment",
-                "question": "Ta đang thử gì? So với cái gì? Kết quả thế nào? Tiếp theo làm gì?",
+                "question": "What are we testing, against what control, what was the result, and what is next?",
             },
             {
                 "index": 5,
                 "id": "select",
                 "title": "5. Candidate Management",
                 "short_title": "Candidates",
-                "question": "Ứng viên đơn lẻ hoặc tổ hợp nào đủ tiêu chuẩn để mang đi đánh giá?",
+                "question": "Which single or combined candidates qualify for external evaluation?",
             },
             {
                 "index": 6,
                 "id": "public_lb",
                 "title": f"6. {ext_label}",
                 "short_title": ext_label,
-                "question": f"Điểm Validation nội bộ có đồng nhất với {ext_label} không?",
+                "question": f"Does local validation agree with {ext_label}?",
             },
             {
                 "index": 7,
                 "id": "freeze",
                 "title": f"7. Final selection at competition close ({final_label})",
                 "short_title": "Endgame",
-                "question": f"Khi cuộc thi đóng, tối đa {max_cands} ứng viên đã được xác minh nào sẽ khóa cho {final_label}?",
+                "question": f"At competition close, which verified candidates (at most {max_cands}) are locked for {final_label}?",
             },
             {
                 "index": 8,
                 "id": "finalization",
                 "title": "8. Competition Closure",
                 "short_title": "Closure",
-                "question": "Kết quả chung cuộc, phả hệ chiến thắng và gói tái lập (Reproducibility) là gì?",
+                "question": "What are the final results, the winning lineage and the reproducibility package?",
             },
         ]
 
@@ -415,8 +415,8 @@ class CompetitionStateMachine:
                 {
                     "id": "MANUAL_SCAN_MODE",
                     "severity": "info",
-                    "title": "Chế độ rà soát dữ liệu thủ công đang bật",
-                    "detail": "Bạn có thể chạy kiểm tra tự động theo Competition Spec hoặc bấm xác nhận trực tiếp.",
+                    "title": "Manual data review mode is on",
+                    "detail": "Run the automatic checks declared in the competition spec, or confirm the data risks directly.",
                 }
             )
             from harness.io_utils import atomic_write_json
@@ -556,8 +556,8 @@ class CompetitionStateMachine:
                                 {
                                     "id": chk_id,
                                     "severity": "info",
-                                    "title": f"{chk.get('title', 'Group Split Verification')}: 0% rò rỉ nhóm (`{g_key}`)",
-                                    "detail": f"Đã xác minh {report['dataset_overview']['unique_groups']} nhóm `{g_key}` hoàn toàn tách biệt giữa các fold.",
+                                    "title": f"{chk.get('title', 'Group Split Verification')}: 0% group leakage (`{g_key}`)",
+                                    "detail": f"Verified that {report['dataset_overview']['unique_groups']} `{g_key}` groups are fully separated across folds.",
                                 }
                             )
                         else:
@@ -566,7 +566,7 @@ class CompetitionStateMachine:
                                 {
                                     "id": chk_id,
                                     "severity": "critical",
-                                    "title": f"Phát hiện {leaked} nhóm `{g_key}` bị rò rỉ giữa Train và Validation!",
+                                    "title": f"{leaked} `{g_key}` groups leak between train and validation.",
                                     "detail": "Rebuild the validation folds using the task's declared group-aware split strategy before training.",
                                 }
                             )
@@ -590,8 +590,8 @@ class CompetitionStateMachine:
                                 "severity": "warning",
                                 "title": f"{chk.get('title', 'Conditional Target Rule')}: `{if_col} == '{if_val}' → {req_col} = '{req_val}'`",
                                 "detail": (
-                                    f"Chỉ {active_pct}% mẫu thỏa điều kiện đánh giá của nhánh phụ (`{if_col} != '{if_val}'`). "
-                                    f"Số dòng vi phạm trong tập gốc: {violations}."
+                                    f"Only {active_pct}% of rows meet the sub-branch evaluation condition (`{if_col} != '{if_val}'`). "
+                                    f"Rows violating the rule in the source data: {violations}."
                                 ),
                             }
                         )
@@ -621,7 +621,7 @@ class CompetitionStateMachine:
                                 {
                                     "id": chk_id,
                                     "severity": "critical",
-                                    "title": f"{chk.get('title', 'Label Sparsity Alert')}: {len(rare)}/{len(pref_cols)} nhãn xuất hiện < {thresh}%",
+                                    "title": f"{chk.get('title', 'Label Sparsity Alert')}: {len(rare)}/{len(pref_cols)} labels occur in < {thresh}% of rows",
                                     "detail": (
                                         f"Rare labels {rare} occur below {thresh}%. Check whether the task's official metric is sensitive to this sparsity and choose an intervention supported by the task contract."
                                     ),
@@ -649,10 +649,10 @@ class CompetitionStateMachine:
                                 {
                                     "id": chk_id,
                                     "severity": "warning",
-                                    "title": f"{chk.get('title', 'Context Dilution Risk')}: `{c_col}` dài gấp {c_med / p_med:.1f}x `{p_col}`",
+                                    "title": f"{chk.get('title', 'Context Dilution Risk')}: `{c_col}` is {c_med / p_med:.1f}x longer than `{p_col}`",
                                     "detail": (
-                                        f"Độ dài trung vị của `{c_col}` ({int(c_med)} ký tự) lớn hơn nhiều so với `{p_col}` ({int(p_med)} ký tự), "
-                                        f"có nguy cơ làm loãng tín hiệu nếu nối trực tiếp cho toàn bộ các subtask."
+                                        f"The median length of `{c_col}` ({int(c_med)} chars) is much larger than `{p_col}` ({int(p_med)} chars); "
+                                        f"concatenating it directly for every subtask may dilute the signal."
                                     ),
                                 }
                             )
@@ -1409,7 +1409,8 @@ class CompetitionStateMachine:
                     "severity": "critical",
                     "phase": 2,
                     "action_label": "Review data risks",
-                    "message": f"{warn_count} data risks need your confirmation before a baseline can be established.",
+                    "message": (f"{warn_count} data risk warning(s) need" if warn_count else "The data readiness review needs")
+                    + " your confirmation before a baseline can be established.",
                 }
             )
         if not gates.get("baseline_locked"):

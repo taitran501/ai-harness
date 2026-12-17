@@ -57,3 +57,17 @@ class ContextRenderingBudgetTests(unittest.TestCase):
         self.assertIn("No unresolved result", output)
         for budget in (0, 20, 500, 4000, 8000):
             self.assertLessEqual(len(_render_compact_context({}, max_chars=budget)), min(budget, 4000))
+
+    def test_locked_baseline_anchor_is_shown_until_an_incumbent_is_promoted(self):
+        gates = {"baseline_locked": True, "baseline_exp_id": "exp_000",
+                 "baseline_evidence": {"exp_id": "exp_000", "score": 0.8125, "primary_metric": "roc_auc"}}
+        output = _render_compact_context({"gates": gates})
+        self.assertIn("Comparable control: locked baseline anchor exp_000; metric=roc_auc; score=0.8125", output)
+        self.assertNotIn("Verified incumbent: unknown", output)
+        unlocked = dict(gates, baseline_locked=False)
+        self.assertIn("Verified incumbent: unknown", _render_compact_context({"gates": unlocked}))
+        promoted = {"gates": gates, "validated_incumbent": {"evidence_ref": {"id": "exp_004"}, "score": .9,
+                                                            "primary_metric": "roc_auc", "evaluation_id": "eval1"}}
+        output = _render_compact_context(promoted)
+        self.assertIn("Verified incumbent: exp_004", output)
+        self.assertNotIn("locked baseline anchor", output)
