@@ -89,12 +89,28 @@ A regression could reach `main` without any automated signal.
 
 ## Evidence
 
-<!-- filled in from the PR's CI run -->
+CI run on PR #166 (third push), all five jobs green:
+
+| Job | Result |
+|-----|--------|
+| Lint (ruff) | All checks passed |
+| fast tier (ubuntu-latest) | 1252 tests OK (4 skipped), 125 s |
+| fast tier (windows-latest) | 1252 tests OK (4 skipped), 153 s |
+| full tier (ubuntu-latest) | 1433 tests OK (4 skipped), 188 s |
+| full tier (windows-latest) | 1433 tests OK (4 skipped), 275 s |
+
+1433 is every test in the tree: `unittest` discovery via
+`tools/run_tests.py` and `pytest --collect-only` both count 1433. Earlier
+runs on this PR: run 1 (`.[test]` only) had 7 Kaggle/Codabench errors on
+both OSes plus 16 Windows 8.3-path failures; run 2 (cloud extra + long
+TEMP) failed only the 2 Windows `WinError 32` cache tests fixed above.
+Locally, `tools/run_tests.py test_cloud_runners` passes (19 tests) and ruff
+is clean.
 
 ## Impact & follow-ups
 
 - Every PR now shows lint, fast-tier and full-tier checks on Linux and
-  Windows.
+  Windows. A full PR run takes about 6 minutes of wall time.
 - Follow-up for the repo owner: mark the checks as required in the `main`
   branch protection rules so a red PR cannot be merged.
 - Possible product issue (not fixed here): the harness rejects or
