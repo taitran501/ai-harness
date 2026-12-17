@@ -87,6 +87,14 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
                           + "; score=" + clip(incumbent.get("score"), 40) + "; evaluation=" + clip(incumbent.get("evaluation_id"), 70))
     else:
         incumbent_text = "Verified incumbent: unknown (no current machine-verified incumbent)."
+        gates = packet.get("gates") or {}
+        anchor = gates.get("baseline_evidence") if gates.get("baseline_locked") else None
+        if isinstance(anchor, dict) and anchor.get("score") is not None:
+            incumbent_text = ("Verified incumbent: none promoted yet. Comparable control: locked baseline anchor "
+                              + clip(anchor.get("exp_id") or gates.get("baseline_exp_id"), 100)
+                              + "; metric=" + clip(anchor.get("primary_metric"), 40)
+                              + "; score=" + clip(anchor.get("score"), 40)
+                              + ". Compare candidates against it under a registered decision rule.")
     results = memory.get("unreviewed_results") or memory.get("recent_results") or []
     latest = []
     if results:
