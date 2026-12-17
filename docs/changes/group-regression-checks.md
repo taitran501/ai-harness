@@ -1,7 +1,7 @@
 # Check paired regressions on declared validation groups
 
 - **Date**: 2026-12-16
-- **PR**: Pending
+- **PR**: [#161](https://github.com/taitran501/ai-harness/pull/161)
 - **Branch**: `feat/group-regression-checks`
 - **Status**: open
 - **Commits**: See branch history

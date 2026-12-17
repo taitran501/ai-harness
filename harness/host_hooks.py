@@ -115,6 +115,14 @@ def _hook_command() -> str:
     return "python " + HOOK_SCRIPT_REL.as_posix()
 
 
+# Claude Code runs command hooks in the session's *current* directory, so a
+# relative script path breaks after any ``cd``. A missing script makes
+# ``python`` exit 2, which Claude Code treats as "block", so every shell
+# command was refused. Exec form (``args``) has Claude Code substitute the
+# project root itself and spawns without a shell (Git Bash or PowerShell).
+CLAUDE_HOOK_ARG = "${CLAUDE_PROJECT_DIR}/" + HOOK_SCRIPT_REL.as_posix()
+
+
 def claude_settings_payload() -> Dict[str, Any]:
     """Full Claude Code ``.claude/settings.json`` shape for our hook."""
     return {
@@ -125,7 +133,8 @@ def claude_settings_payload() -> Dict[str, Any]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": _hook_command(),
+                            "command": "python",
+                            "args": [CLAUDE_HOOK_ARG],
                             MANAGED_TAG: MANAGED_BY,
                         }
                     ],
@@ -160,13 +169,21 @@ def _replace_managed_entry(existing: Any, new_entry: Dict[str, Any]) -> Dict[str
         if not (isinstance(entry, dict) and entry.get(MANAGED_TAG) == MANAGED_BY)
     ]
     # The entry may be nested one level deeper (Claude: group["hooks"]).
+    # Drop a group only when removing our entry emptied it; otherwise every
+    # refresh left behind an empty {"matcher": "Bash", "hooks": []} shell.
+    emptied = []
     for entry in kept:
         if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
+            before = len(entry["hooks"])
             entry["hooks"] = [
                 h
                 for h in entry["hooks"]
                 if not (isinstance(h, dict) and h.get(MANAGED_TAG) == MANAGED_BY)
             ]
+            # Also clear shells earlier versions left (exactly our old shape).
+            if (before and not entry["hooks"]) or entry == {"matcher": "Bash", "hooks": []}:
+                emptied.append(id(entry))
+    kept = [entry for entry in kept if id(entry) not in emptied]
     return {"hooks": kept}
 
 
