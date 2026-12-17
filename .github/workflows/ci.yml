@@ -65,10 +65,21 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install package with test extras
+      # `cloud` brings kaggle/kagglesdk/requests: the Kaggle and Codabench
+      # client tests construct a real (credential-less) client and patch
+      # `requests`. No provider credentials are configured or needed.
+      - name: Install package with test and cloud extras
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[test]"
+          python -m pip install -e ".[test,cloud]"
+      # Windows runners set TEMP to the 8.3 short path C:\Users\RUNNER~1\...
+      # The harness resolves paths (RUNNER~1 -> runneradmin) and rejects or
+      # mismatches the short form, so give the suite a long-path temp dir.
+      - name: Use a long-path temp directory (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=${{ runner.temp }}" >> "$GITHUB_ENV"
+          echo "TMP=${{ runner.temp }}" >> "$GITHUB_ENV"
       # Several tests create throwaway git repositories and commit to them.
       - name: Configure git identity for test repositories
         run: |
