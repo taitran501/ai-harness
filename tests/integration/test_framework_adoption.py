@@ -168,8 +168,11 @@ class HostConfigTests(unittest.TestCase):
             claude = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
             cursor = json.loads((root / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
             entries = claude["hooks"]["PreToolUse"][0]["hooks"]
-            self.assertEqual(entries[0]["command"], "python " + HOOK_SCRIPT_REL.as_posix())
+            self.assertEqual(entries[0]["command"], "python")
+            self.assertEqual(entries[0]["args"], ["${CLAUDE_PROJECT_DIR}/" + HOOK_SCRIPT_REL.as_posix()])
             self.assertEqual(entries[0]["managed_by"], "ai-harness")
+            self.assertEqual(cursor["hooks"]["beforeShellExecution"][0]["command"],
+                             "python " + HOOK_SCRIPT_REL.as_posix())
             self.assertEqual(cursor["version"], 1)
             self.assertEqual(cursor["hooks"]["beforeShellExecution"][0]["managed_by"], "ai-harness")
         finally:
@@ -202,6 +205,46 @@ class HostConfigTests(unittest.TestCase):
                 h for g in groups for h in g.get("hooks", []) if h.get("managed_by") == "ai-harness"
             ]
             self.assertEqual(len(managed_entries), 1, "refresh must not duplicate the managed entry")
+            self.assertEqual(len(groups), 1, "refresh must not leave empty hook groups behind")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_refresh_clears_legacy_empty_groups_and_keeps_user_groups(self):
+        root = _adoption_workspace()
+        try:
+            (root / ".claude").mkdir()
+            user = {"matcher": "Bash", "hooks": [{"type": "command", "command": "user-audit.sh"}]}
+            legacy = {"matcher": "Bash", "hooks": []}
+            old = {"matcher": "Bash", "hooks": [{"type": "command", "managed_by": "ai-harness",
+                                                "command": "python " + HOOK_SCRIPT_REL.as_posix()}]}
+            cfg = {"hooks": {"PreToolUse": [legacy, user, legacy, old]}}
+            (root / ".claude" / "settings.json").write_text(json.dumps(cfg), encoding="utf-8")
+            write_host_hooks(root)
+            groups = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+            self.assertEqual(groups[0], user)
+            self.assertEqual(len(groups), 2)
+            self.assertEqual(groups[1]["hooks"][0]["command"], "python")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_claude_hook_resolves_from_project_dir_after_cd(self):
+        """Mimic Claude Code exec form: substitute the root, run from a subdirectory."""
+        root = _adoption_workspace()
+        try:
+            write_host_hooks(root)
+            entry = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))[
+                "hooks"]["PreToolUse"][0]["hooks"][0]
+            script = entry["args"][0].replace("${CLAUDE_PROJECT_DIR}", str(root))
+            subdir = root / "scratch" / "nested"
+            subdir.mkdir(parents=True)
+            payload = json.dumps({"tool_input": {"command": "kaggle kernels push -p x"}})
+            env = {k: v for k, v in os.environ.items() if k != "AI_HARNESS_ALLOW_MANUAL"}
+            blocked = subprocess.run([sys.executable, script], input=payload, capture_output=True,
+                                     text=True, env=env, cwd=subdir, timeout=30)
+            self.assertEqual(blocked.returncode, 2, blocked.stderr)
+            allowed = subprocess.run([sys.executable, script], input=json.dumps({"tool_input": {"command": "ls"}}),
+                                     capture_output=True, text=True, env=env, cwd=subdir, timeout=30)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
