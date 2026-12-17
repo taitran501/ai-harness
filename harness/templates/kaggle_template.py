@@ -937,12 +937,30 @@ print("Training completed. Sealed output artifacts copied to working root.", flu
     def get_kernel_status(
         cls, exp_id: str, kernel_slug: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Check status of a Kaggle kernel via `kaggle kernels status <slug>`."""
-        username = cls.get_authenticated_username()
-        t_slug = cls._get_task_slug()
-        slug = kernel_slug or f"{username}/{t_slug}-{exp_id.replace('_', '-')}"
+        """Check status of a Kaggle kernel via `kaggle kernels status <slug>`.
+
+        Returned ``status`` values: provider states (``QUEUED``, ``RUNNING``,
+        ``COMPLETED``, ``FAILED``, ``CANCELLED``, ``UNKNOWN``), ``ERROR`` when
+        the status call itself failed, and ``AUTH_ERROR`` when it failed
+        because the local Kaggle credentials were rejected or have expired.
+        Neither ``ERROR`` nor ``AUTH_ERROR`` says anything about the kernel.
+        """
+        slug = kernel_slug or ""
         if "/" not in slug:
-            slug = f"{username}/{slug}"
+            try:
+                username = cls.get_authenticated_username()
+            except Exception as exc:
+                return {
+                    "success": False,
+                    "kernel_slug": slug or None,
+                    "status": "AUTH_ERROR",
+                    "raw_output": f"Could not resolve the Kaggle username: {exc}",
+                }
+            if not slug:
+                t_slug = cls._get_task_slug()
+                slug = f"{username}/{t_slug}-{exp_id.replace('_', '-')}"
+            else:
+                slug = f"{username}/{slug}"
 
         try:
             # Wrap with retry-with-backoff so transient 429 / network errors from
@@ -965,7 +983,7 @@ print("Training completed. Sealed output artifacts copied to working root.", flu
             match = re.search(r'has status\s+["\x27]([^"\x27]+)["\x27]', proc.stdout or "", re.I)
             state = match.group(1).rsplit(".", 1)[-1].upper() if match else (proc.stdout or "").strip().upper()
             if proc.returncode != 0:
-                status_state = "ERROR"
+                status_state = "AUTH_ERROR" if cls.is_auth_failure(output) else "ERROR"
             elif state in {"FAILED", "FAILURE", "ERROR", "INVALID"}:
                 status_state = "FAILED"
             elif state in {"CANCELLED", "CANCELED", "CANCEL"}:
@@ -987,9 +1005,24 @@ print("Training completed. Sealed output artifacts copied to working root.", flu
             return {
                 "success": False,
                 "kernel_slug": slug,
-                "status": "ERROR",
+                "status": "AUTH_ERROR" if cls.is_auth_failure(str(exc)) else "ERROR",
                 "raw_output": str(exc),
             }
+
+    # A failed status call whose output matches one of these was rejected for
+    # credentials, not for a network blip: retrying will not fix it until the
+    # user re-authenticates. Only consulted when the CLI call already failed.
+    _AUTH_FAILURE_PATTERN = re.compile(
+        r"\b40[13]\b|unauthori[sz]ed|unauthenticated|forbidden|permission denied"
+        r"|access[ _-]?token|token (?:has )?expired|expired token|invalid token"
+        r"|could not find kaggle\.json|kaggle auth login",
+        re.I,
+    )
+
+    @classmethod
+    def is_auth_failure(cls, output: str) -> bool:
+        """True when a failed Kaggle CLI/API call's output names a credential rejection."""
+        return bool(cls._AUTH_FAILURE_PATTERN.search(output or ""))
 
     @classmethod
     def wait_for_kernel(
@@ -1007,7 +1040,10 @@ print("Training completed. Sealed output artifacts copied to working root.", flu
         limit, bad auth burst) — not that the kernel failed (a real kernel
         failure is ``FAILED``). Transient CLI errors are tolerated up to a
         bounded consecutive count; only provider-parsed terminal states end
-        the loop (or the deadline does).
+        the loop (or the deadline does). ``AUTH_ERROR`` (expired or rejected
+        credentials) will not heal by waiting, so the loop gives up after a
+        few consecutive auth failures and returns it to the caller; the
+        kernel itself keeps running on Kaggle.
         """
         deadline = time.monotonic() + timeout_seconds
         last: Dict[str, Any] = {
@@ -1016,7 +1052,9 @@ print("Training completed. Sealed output artifacts copied to working root.", flu
             "kernel_slug": kernel_slug,
         }
         consecutive_errors = 0
+        consecutive_auth_errors = 0
         max_consecutive_errors = 10
+        max_consecutive_auth_errors = 3
         while time.monotonic() < deadline:
             last = cls.get_kernel_status(exp_id, kernel_slug)
             if status_callback:
@@ -1024,12 +1062,19 @@ print("Training completed. Sealed output artifacts copied to working root.", flu
             state = last.get("status")
             if state in {"COMPLETED", "FAILED", "CANCELLED"}:
                 return last
-            if state == "ERROR":
+            if state in {"ERROR", "AUTH_ERROR"}:
                 consecutive_errors += 1
-                if consecutive_errors >= max_consecutive_errors:
+                consecutive_auth_errors = (
+                    consecutive_auth_errors + 1 if state == "AUTH_ERROR" else 0
+                )
+                if (
+                    consecutive_errors >= max_consecutive_errors
+                    or consecutive_auth_errors >= max_consecutive_auth_errors
+                ):
                     return last
             else:
                 consecutive_errors = 0
+                consecutive_auth_errors = 0
             time.sleep(max(0.0, poll_interval))
         return {**last, "success": False, "status": "TIMEOUT", "timed_out": True}
 

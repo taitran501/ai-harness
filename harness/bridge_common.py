@@ -560,14 +560,17 @@ TYPED_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "inspect_cloud_job": {
         "summary": "Query status and logs of a remote cloud execution job.",
         "required": ["job_id"],
-        "optional": {},
-        "description": "Checks remote job execution state and extracts recent logs.",
+        "optional": {"reattach": False},
+        "description": "Checks remote job execution state and extracts recent logs. "
+                       "reattach=true reopens a FAILED Kaggle job whose kernel Kaggle still reports alive or complete.",
     },
     "wait_cloud_job": {
         "summary": "Wait and poll until a remote cloud job completes.",
         "required": ["job_id"],
-        "optional": {"poll_interval": 30, "timeout_seconds": 3600},
-        "description": "Blocks until the remote job finishes, importing artifacts on completion.",
+        "optional": {"poll_interval": 30, "timeout_seconds": 3600, "reattach": False},
+        "description": "Blocks until the remote job finishes, importing artifacts on completion. "
+                       "If Kaggle auth expired mid-run the job stays RUNNING: re-authenticate and wait again. "
+                       "reattach=true reopens a FAILED Kaggle job whose kernel Kaggle still reports alive or complete.",
     },
     "confirm_task_spec": {
         "summary": "Confirm task specification and schema alignment.",

@@ -11,6 +11,32 @@ import time
 from typing import Any, Dict
 
 from harness.bridge_common import ActionObservation, TypedActionName
+from harness.job_state import POLL_LOST_PROVIDER_STATUSES
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def _reattach_candidate(job: Dict[str, Any]) -> bool:
+    """A FAILED Kaggle job that never imported verified artifacts may have a live kernel."""
+    return (
+        job.get("status") == "FAILED"
+        and job.get("backend") == "kaggle"
+        and bool(job.get("remote_id"))
+        and not job.get("artifact_identity_verified")
+    )
+
+
+def _reattach_hint(job_id: Any) -> str:
+    return (
+        " If this failure was lost polling (expired Kaggle auth, CLI errors) and the "
+        "kernel may still be running, re-authenticate and run `ai-harness-agent act "
+        f"--action wait_cloud_job --job-id {job_id} --reattach`; the provider is "
+        "re-checked and a confirmed FAILED/CANCELLED kernel is never reopened."
+    )
 
 
 class CloudActionsMixin:
@@ -37,6 +63,21 @@ class CloudActionsMixin:
             30.0, max(0.25, float(params.get("poll_interval", 3)))
         )
         deadline = time.monotonic() + wait_seconds
+        reattach_result = None
+        if _truthy(params.get("reattach")):
+            reattach_result = manager.reattach_job(str(job_id))
+            if not reattach_result.get("reattached") and reattach_result.get("code") not in {
+                "ALREADY_ATTACHED", "JOB_NOT_FOUND",
+            }:
+                return ActionObservation(
+                    step_index=call.step_index,
+                    action=act,
+                    status="FAILED",
+                    summary=(f"Cloud job `{job_id}` was not reattached "
+                             f"({reattach_result.get('code')}): {reattach_result.get('message')}"),
+                    data={"reattach": reattach_result, "job": manager.get_job(str(job_id))},
+                    elapsed_seconds=round(time.time() - t0, 3),
+                )
         job = manager.get_job(str(job_id))
         if not job:
             if "/" in str(job_id) or str(job_id).startswith("kernel-"):
@@ -100,10 +141,15 @@ class CloudActionsMixin:
         while (
             act == TypedActionName.WAIT_CLOUD_JOB.value
             and job.get("status") in {"PENDING", "RUNNING"}
+            and str(job.get("provider_status") or "").upper() != "AUTH_ERROR"
             and time.monotonic() < deadline
         ):
             time.sleep(min(poll_seconds, max(0.0, deadline - time.monotonic())))
             job = manager.get_job(str(job_id)) or job
+        poll_lost = (
+            job.get("status") in {"PENDING", "RUNNING"}
+            and str(job.get("provider_status") or "").upper() in POLL_LOST_PROVIDER_STATUSES
+        )
         artifact_data: Dict[str, Any] = {}
         if job.get("status") == "COMPLETED":
             artifact_dir = self.project_root / str(
@@ -131,16 +177,23 @@ class CloudActionsMixin:
         return ActionObservation(
             step_index=call.step_index,
             action=act,
+            # A poll-lost job is still RUNNING remotely, but this action could
+            # not observe it: report FAILED so the operator fixes auth/connectivity.
             status=(
-                "SUCCESS"
-                if job.get("status") not in {"FAILED", "CANCELLED"}
-                else "FAILED"
+                "FAILED"
+                if poll_lost or job.get("status") in {"FAILED", "CANCELLED"}
+                else "SUCCESS"
             ),
-            summary=(f"Cloud job `{job_id}` is {job.get('status')}. "
-                     f"Artifact identity verified={job.get('artifact_identity_verified', False)}. "
+            summary=(f"Cloud job `{job_id}` is {job.get('status')}"
+                     + (f" (provider {job.get('provider_status')})" if poll_lost else "")
+                     + ". "
+                     + (f"{job.get('error_message')} " if poll_lost and job.get("error_message") else "")
+                     + (f"Reattached: {reattach_result.get('message')} " if reattach_result and reattach_result.get("reattached") else "")
+                     + f"Artifact identity verified={job.get('artifact_identity_verified', False)}. "
                      f"Validation audit passed={job.get('audit_passed')}."
-                     + (" Inspect the job log before using this result." if job.get("audit_passed") is False else "")),
+                     + (" Inspect the job log before using this result." if job.get("audit_passed") is False else "")
+                     + (_reattach_hint(job_id) if _reattach_candidate(job) else "")),
             artifact_path=job.get("artifact_dir"),
-            data={"job": job, **artifact_data},
+            data={"job": job, **artifact_data, **({"reattach": reattach_result} if reattach_result else {})},
             elapsed_seconds=round(time.time() - t0, 3),
         )

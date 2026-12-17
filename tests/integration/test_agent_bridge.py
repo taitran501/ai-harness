@@ -787,6 +787,62 @@ class TestWaitCloudJobKernelSlugFallback(unittest.TestCase):
         m.assert_called_once_with(exp_id="", kernel_slug="taitran501/test-taaf-m2")
 
 
+class TestWaitCloudJobReattach(unittest.TestCase):
+    """A FAILED Kaggle job is reattached only through harness dispatch."""
+
+    STATUS = "harness.templates.kaggle_template.KaggleKernelManager.get_kernel_status"
+
+    def setUp(self) -> None:
+        from harness.cloud_job_runner import CloudJob, CloudJobManager
+
+        self.ws = _make_bridge_workspace()
+        self.addCleanup(shutil.rmtree, self.ws, True)
+        manager = CloudJobManager(self.ws)
+        project = manager.project
+        job = CloudJob(
+            "job_exp901_full", "kaggle", "configs/exp901.yaml", "exp901",
+            status="FAILED", remote_id="owner/task-exp901",
+            task_id=project.manifest.get("task_id") or project.plugin_id or "task",
+            config_sha256="sha", auto_audit=False, auto_sync=False,
+            error_message="Kaggle kernel ended with status ERROR: 403 Forbidden",
+            ended_at=1.0,
+        )
+        manager._persist_job(job)
+        self.bridge = AgentBridge(self.ws)
+
+    def _wait(self, **params):
+        _, obs = self.bridge.execute_action(
+            "wait_cloud_job",
+            params={"job_id": "job_exp901_full", "timeout_seconds": 0, **params},
+            goal="resume kaggle job",
+        )
+        return obs
+
+    def test_failed_kaggle_job_suggests_reattach_without_probing(self) -> None:
+        with patch(self.STATUS) as probe:
+            obs = self._wait()
+        self.assertEqual(obs.status, "FAILED")
+        self.assertIn("--reattach", obs.summary)
+        probe.assert_not_called()
+
+    def test_reattach_refused_when_provider_confirms_failure(self) -> None:
+        with patch(self.STATUS, return_value={"status": "FAILED"}):
+            obs = self._wait(reattach=True)
+        self.assertEqual(obs.status, "FAILED")
+        self.assertEqual(obs.data["reattach"]["code"], "PROVIDER_TERMINAL")
+        self.assertEqual(obs.data["job"]["status"], "FAILED")
+
+    def test_reattach_reopens_live_kernel_and_reports_auth_loss(self) -> None:
+        with patch(self.STATUS, side_effect=[{"status": "RUNNING"}, {"status": "AUTH_ERROR"}]):
+            obs = self._wait(reattach=True)
+        self.assertTrue(obs.data["reattach"]["reattached"])
+        self.assertEqual(obs.data["job"]["status"], "RUNNING")
+        self.assertEqual(len(obs.data["job"]["reattach_history"]), 1)
+        # Reopened, but polling is blocked by auth: surface it, never fake success.
+        self.assertEqual(obs.status, "FAILED")
+        self.assertIn("kaggle auth login", obs.summary)
+
+
 # ===========================================================================
 # 4. Grounding Guards
 # ===========================================================================

@@ -204,6 +204,26 @@ timeouts) with exponential backoff; `kernels_output` and `kaggle kernels
 status` CLI polling are both wrapped so a single 429 doesn't abort the whole
 download or status poll.
 
+**Lost polling and expired auth:** a rejected credential (401/403, expired
+access token, missing `kaggle.json`) is classified as `AUTH_ERROR`, separate
+from transient `ERROR`. Polling stops after three consecutive auth failures
+(ten for transient errors). The kernel keeps running on Kaggle, so the worker
+records the job as `RUNNING` with `provider_status=AUTH_ERROR` (or `POLL_LOST`)
+instead of `FAILED`. `wait_cloud_job` then returns `FAILED` with re-auth
+guidance. Run `kaggle auth login` and call
+`ai-harness-agent act --action wait_cloud_job --job-id <job_id>` again. Recovery
+reprobes the provider (at most every 15 s per job) and imports output through
+the identity-checked path below.
+
+A job that an older worker already marked `FAILED` can be reopened with
+`wait_cloud_job --job-id <job_id> --reattach` (also accepted by
+`inspect_cloud_job`). Reattach probes Kaggle first. It reopens only an
+unverified `FAILED` Kaggle job whose kernel is `QUEUED`, `RUNNING` or
+`COMPLETED`, appends the prior failure to `reattach_history`, and returns the
+budget-ledger reservation to `RESERVED` so the final wall time is recorded once.
+If Kaggle reports `FAILED`/`CANCELLED` or status cannot be read, nothing
+changes. Never download kernel outputs by hand into `.ai-harness/artifacts`.
+
 Import requires exactly one manifest v2, matching job/task/experiment/config
 identity, completed full validation, required evidence files and valid hashes.
 Failed downloads, partial output, multiple manifests and identity mismatches
