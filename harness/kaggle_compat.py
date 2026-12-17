@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from harness.endgame_submission import KaggleLeaderboardTracker
@@ -583,13 +584,14 @@ class KaggleClient:
         ``message``.
         """
         from harness.submission_gate import consume_dispatch_permit
-        consume_dispatch_permit(_permit, file_name=file_name, competition=competition,
-                                kernel=kernel, kernel_version=kernel_version)
+        binding = consume_dispatch_permit(_permit, file_name=file_name, competition=competition,
+                                          kernel=kernel, kernel_version=kernel_version)
         api = self._legacy_api_instance()
         try:
             if kernel:
+                # Kaggle names the output inside the kernel, not the local copy.
                 resp = api.competition_submit_code(
-                    file_name,
+                    binding.get("kernel_output_name") or Path(file_name).name,
                     message,
                     competition,
                     kernel=kernel,
@@ -600,6 +602,32 @@ class KaggleClient:
         except Exception as exc:  # noqa: BLE001 - surface Kaggle API errors with body
             raise RuntimeError(_describe_api_error(exc)) from exc
         return _NormalisedObject(resp, self.sdk)
+
+    def kernel_session_status(self, kernel_ref: str) -> Any:
+        """Status of one exact kernel version (``owner/slug/<version>``)."""
+        api = self._legacy_api_instance()
+        self._require_version_addressing(api, kernel_ref)
+        return api.kernels_status(kernel_ref)
+
+    def download_kernel_output(
+        self, kernel_ref: str, path: str, file_pattern: Optional[str] = None
+    ) -> List[str]:
+        """Download the output files of one exact kernel version into ``path``."""
+        api = self._legacy_api_instance()
+        self._require_version_addressing(api, kernel_ref)
+        result = api.kernels_output(kernel_ref, path, file_pattern=file_pattern, force=True, quiet=True)
+        return list(result[0] if isinstance(result, tuple) else result or [])
+
+    @staticmethod
+    def _require_version_addressing(api: Any, kernel_ref: str) -> None:
+        """Refuse SDKs that would silently read the latest version instead."""
+        parse = getattr(api, "parse_kernel_string", None)
+        parsed = parse(kernel_ref) if callable(parse) else None
+        if not isinstance(parsed, tuple) or len(parsed) != 3 or not parsed[2]:
+            raise RuntimeError(
+                "The installed kaggle SDK cannot address a kernel version; "
+                "upgrade kaggle to a release that accepts owner/slug/version."
+            )
 
     def kernels_push(
         self, folder: str, timeout: Optional[int] = None, acc: Optional[str] = None

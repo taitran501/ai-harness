@@ -109,6 +109,11 @@ def _render_compact_context(packet, *, max_chars=HUD_MAX_CHARS):
         latest.append(f"... [truncated; {len(diagnostics)} diagnostic items]; use inspect_diagnostics.")
     if packet.get("recent_submissions"):
         latest.append(f"External leaderboard feedback: {len(packet['recent_submissions'])} records; separate from local CV.")
+    rejections = packet.get("recent_gate_rejections") or []
+    if rejections:
+        latest.append(f"Submission gate refused {len(rejections)} recent dispatch attempt(s); last: "
+                      + clip(rejections[-1].get("code"), 60) + ". Resolve the reason through the harness; "
+                      "never submit through raw provider APIs.")
     permitted = []
     action = hud.get("what_should_i_do_next") or {}
     review = action.get("action_id") if isinstance(action, dict) else None
