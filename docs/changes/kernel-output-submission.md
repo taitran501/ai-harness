@@ -1,7 +1,7 @@
 # Governed submission of a kernel version's output
 
 - **Date**: 2026-12-17
-- **PR**: Pending
+- **PR**: [#163](https://github.com/taitran501/ai-harness/pull/163)
 - **Branch**: `feat/kernel-output-submission`
 - **Status**: open
 - **Commits**: pending
