@@ -15,7 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
-| 2026-12-17 | Keep Kaggle jobs attached when polling loses auth, and reattach failed ones | Pending | [kaggle-auth-reattach](kaggle-auth-reattach.md) |
+| 2026-12-17 | Keep Kaggle jobs attached when polling loses auth, and reattach failed ones | [#165](https://github.com/taitran501/ai-harness/pull/165) | [kaggle-auth-reattach](kaggle-auth-reattach.md) |
 | 2026-12-17 | Show the locked baseline anchor in the HUD and use English phase and data-risk text | [#164](https://github.com/taitran501/ai-harness/pull/164) | [hud-baseline-anchor](hud-baseline-anchor.md) |
 | 2026-12-17 | Submit a completed kernel version's output through the gate and log refusals | [#163](https://github.com/taitran501/ai-harness/pull/163) | [kernel-output-submission](kernel-output-submission.md) |
 | 2026-12-17 | Resolve the Claude Code guard hook from the project root | [#162](https://github.com/taitran501/ai-harness/pull/162) | [hook-project-dir](hook-project-dir.md) |

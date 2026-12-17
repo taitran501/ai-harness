@@ -1,7 +1,7 @@
 # Keep Kaggle jobs attached when polling loses auth, and reattach failed ones
 
 - **Date**: 2026-12-17
-- **PR**: Pending
+- **PR**: [#165](https://github.com/taitran501/ai-harness/pull/165)
 - **Branch**: `fix/kaggle-auth-reattach`
 - **Status**: open
 - **Commits**: Pending
