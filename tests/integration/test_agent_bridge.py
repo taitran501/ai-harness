@@ -786,6 +786,19 @@ class TestWaitCloudJobKernelSlugFallback(unittest.TestCase):
         self.assertEqual(obs.data["job"]["status"], "RUNNING")
         m.assert_called_once_with(exp_id="", kernel_slug="taitran501/test-taaf-m2")
 
+    def test_kernel_slug_fallback_auth_error_is_not_success(self) -> None:
+        fake = {"kernel_slug": "taitran501/test-taaf-m2", "status": "AUTH_ERROR", "success": False}
+        for act, target in (("wait_cloud_job", "wait_for_kernel"), ("inspect_cloud_job", "get_kernel_status")):
+            with self.subTest(act=act), patch(
+                f"harness.templates.kaggle_template.KaggleKernelManager.{target}", return_value=fake
+            ):
+                _, obs = self.bridge.execute_action(
+                    act, params={"job_id": "taitran501/test-taaf-m2", "timeout_seconds": 60},
+                    goal="check remote kernel",
+                )
+            self.assertEqual(obs.status, "FAILED")
+            self.assertIn("kaggle auth login", obs.summary)
+
 
 class TestWaitCloudJobReattach(unittest.TestCase):
     """A FAILED Kaggle job is reattached only through harness dispatch."""

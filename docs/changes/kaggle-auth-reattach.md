@@ -79,6 +79,9 @@ reattach.
   - A poll-lost job returns `FAILED`, with provider status and guidance, rather
     than looping until timeout or reporting success.
   - A `FAILED` Kaggle job that qualifies for reattach gets a `--reattach` hint.
+  - The bare-kernel-slug fallback (`--job-id owner/slug`) treats `AUTH_ERROR`
+    as `FAILED` with re-auth guidance. Before this, only `ERROR` was in its
+    failure set, so the new status would have been reported as `SUCCESS`.
 - `harness/skill_injector.py` and `docs/kaggle_execution.md`: operator
   guidance for auth expiry and `--reattach`.
 

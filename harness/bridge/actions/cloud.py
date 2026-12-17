@@ -101,10 +101,18 @@ class CloudActionsMixin:
                     action=act,
                     status=(
                         "SUCCESS"
-                        if status not in {"FAILED", "CANCELLED", "ERROR", "TIMEOUT"}
+                        if status not in {"FAILED", "CANCELLED", "ERROR", "AUTH_ERROR", "TIMEOUT"}
                         else "FAILED"
                     ),
-                    summary=f"Cloud kernel `{slug}` is {status}.",
+                    summary=(
+                        f"Cloud kernel `{slug}` is {status}."
+                        + (
+                            " Kaggle rejected the credentials; the kernel itself may still be "
+                            "running. Run `kaggle auth login`, then repeat this action."
+                            if status == "AUTH_ERROR"
+                            else ""
+                        )
+                    ),
                     data={"job": {"job_id": slug, "kernel_slug": slug, "provider": "kaggle", "status": status, **k_res}},
                     elapsed_seconds=round(time.time() - t0, 3),
                 )
