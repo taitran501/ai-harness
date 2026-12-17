@@ -1,7 +1,7 @@
 # Show the locked baseline anchor as the comparable control in the HUD
 
 - **Date**: 2026-12-17
-- **PR**: Pending
+- **PR**: [#164](https://github.com/taitran501/ai-harness/pull/164)
 - **Branch**: `fix/hud-baseline-anchor`
 - **Status**: open
 - **Commits**: pending
