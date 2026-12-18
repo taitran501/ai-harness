@@ -1,7 +1,7 @@
 # Port competition fixes from the shared install back to main
 
 - **Date**: 2026-12-18
-- **PR**: Pending
+- **PR**: [#167](https://github.com/taitran501/ai-harness/pull/167)
 - **Branch**: `port/shared-install-fixes`
 - **Status**: open
 - **Commits**: 24 cherry-picks (`-x`, original SHAs in each message)

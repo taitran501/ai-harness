@@ -15,7 +15,7 @@ index below — before committing. Newer at the top.
 
 | Date | Change | PR | File |
 |------|--------|----|------|
-| 2026-12-18 | Port competition fixes from the shared install back to main | Pending | [port-shared-install-fixes](port-shared-install-fixes.md) |
+| 2026-12-18 | Port competition fixes from the shared install back to main | [#167](https://github.com/taitran501/ai-harness/pull/167) | [port-shared-install-fixes](port-shared-install-fixes.md) |
 | 2026-11-29 | Keep research ledger queries responsive during validation | Ported | [2026-11-29-research-ledger-queries](2026-11-29-research-ledger-queries.md) |
 | 2026-11-29 | Prepare Macro-F1 inputs once for paired bootstrap | Ported | [2026-11-29-prepared-macro-f1-bootstrap](2026-11-29-prepared-macro-f1-bootstrap.md) |
 | 2026-11-29 | Audit routed classification predictions | Ported | [2026-11-29-conditional-class-audit](2026-11-29-conditional-class-audit.md) |
