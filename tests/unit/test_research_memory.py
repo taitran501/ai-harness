@@ -461,6 +461,17 @@ class ResearchActionContractTests(unittest.TestCase):
                 next_action="Plan a probe", evidence="exp999",
             )
 
+    def test_research_notes_and_queries_do_not_repeat_decision_evaluation(self):
+        self._verified_run("exp001")
+        with mock.patch.object(self.memory, "sync", wraps=self.memory.sync) as sync:
+            insight = self.memory.record_insight(title="Slice", observation="Recall gap",
+                mechanism="Weighting", next_action="Compare controls", evidence=["exp001"])
+            self.memory.search("Recall")
+            self.memory.trace(insight["id"])
+            self.memory.review({"experiment": {"id": "exp002"}})
+        self.assertTrue(sync.call_args_list)
+        self.assertTrue(all(call.kwargs.get("evaluate_decisions") is False for call in sync.call_args_list))
+
     def test_checkpoint_missing_summary_friendly_error(self):
         _, obs = self.bridge.execute_action("record_research_checkpoint", params={
             "conclusion": "V7 regression diagnosed.",

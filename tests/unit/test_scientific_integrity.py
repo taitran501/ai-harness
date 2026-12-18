@@ -42,6 +42,15 @@ class ScientificIntegrityTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "scorer_sha256"):
                         validate_run(run, spec)
 
+    def test_runs_sealed_by_previous_strict_scorer_stay_valid(self):
+        previous_strict = "7996f6994be14a7ec3ceb0ff5cc4c6064401b069e6795cba17bf7580b4025937"
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = UniversalTaskSpec.from_dict(task("multiclass_classification", "brier_score",
+                                                    classes=[0, 1, 2], direction="minimize"))
+            run = Path(tmp) / "brier"
+            seal_fixture(run, spec, scorer_sha256=previous_strict)
+            self.assertEqual(validate_run(run, spec)["scorer_sha256"], previous_strict)
+
     def test_absent_class_keeps_its_probability_column(self):
         truth = pd.DataFrame({"id": range(4), "label": [0, 1, 0, 1]})
         order = [2, 0, 1]
