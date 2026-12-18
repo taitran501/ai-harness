@@ -460,7 +460,7 @@ class StagingLifecycleTests(unittest.TestCase):
                         side_effect=RuntimeError("push failed") if mode == "push_failure" else None,
                     )
                 )
-                stack.enter_context(patch("harness.cloud_runner.subprocess.run", return_value=Mock(returncode=0)))
+                stack.enter_context(patch("harness.cloud_runner.subprocess.run", return_value=Mock(returncode=0, stdout="", stderr="")))
                 stack.enter_context(patch("harness.cloud_runner.KaggleKernelManager.wait_for_kernel", return_value={"status": "COMPLETED"}))
                 stack.enter_context(
                     patch(
@@ -504,7 +504,7 @@ class StagingLifecycleTests(unittest.TestCase):
                 stack.enter_context(patch("harness.cloud_runner.private_upload_resource_names", return_value={"modal_volume_name": "test"}))
                 stack.enter_context(patch("harness.cloud_runner.push_dataset_to_modal", return_value={"success": True}))
                 stack.enter_context(patch("harness.cloud_runner.generate_modal_script", return_value="# fixture"))
-                stack.enter_context(patch("harness.cloud_runner.subprocess.run", return_value=Mock(returncode=1 if mode == "failure" else 0)))
+                stack.enter_context(patch("harness.cloud_runner.subprocess.run", return_value=Mock(returncode=1 if mode == "failure" else 0, stdout="", stderr="")))
                 stack.enter_context(patch("harness.cloud_runner._sync_completed_run", return_value={}))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 if mode == "failure":
