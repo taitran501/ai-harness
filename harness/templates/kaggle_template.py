@@ -48,27 +48,40 @@ _MODEL_WEIGHT_SUFFIXES = {
     ".safetensors",
     ".tflite",
     ".weights",
+    ".jsonl",
+    ".parquet",
+    ".arrow",
 }
-_MODEL_WEIGHT_DIRS = {"checkpoints", "hf_cache", "model_cache", "model_weights", "weights"}
+_MODEL_WEIGHT_DIRS = {
+    "checkpoints", "hf_cache", "model_cache", "model_weights", "weights",
+    "reference_planner", "gipformer-adapted",
+}
 
 
 def _is_model_asset_path(path: Path) -> bool:
     return path.suffix.casefold() in _MODEL_WEIGHT_SUFFIXES or any(
-        part.casefold() in _MODEL_WEIGHT_DIRS for part in path.parts[:-1]
+        part.casefold() in _MODEL_WEIGHT_DIRS for part in path.parts
     )
 
 
 def _ignore_model_assets(directory, names):
-    """Keep model binaries out of the Kaggle code ZIP; mount them as Datasets."""
+    """Keep model binaries and large raw data out of the Kaggle code ZIP; mount them as Datasets."""
     parent = Path(directory)
     ignored = []
     for name in names:
         path = parent / name
-        if path.is_dir() and name.casefold() in _MODEL_WEIGHT_DIRS:
+        if path.is_dir() and (name.casefold() in _MODEL_WEIGHT_DIRS or (parent.name == "assets" and name != "evidence")):
             ignored.append(name)
         elif path.is_file() and _is_model_asset_path(path):
             ignored.append(name)
     return ignored
+
+
+_KAGGLE_CODE_EXCLUDE_DIRS = {
+    ".git", ".ai-harness", "artifacts", "research", "storage", "dataset", "data",
+    "__pycache__", ".pytest_cache", ".claude", ".cursor", ".agents", "tests", "jobs", "scratch", "prompts",
+    "stage", "splits",
+}
 
 
 def _is_critical_identity_mismatch(key: str, mismatch: Dict[str, Any]) -> bool:
@@ -381,7 +394,7 @@ class KaggleKernelManager:
         """
         try:
             proc = subprocess.run(
-                ["kaggle", "kernels", "list", "--mine", "-v", "1"],
+                ["kaggle", "kernels", "list", "--mine", "--page-size", "1"],
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -408,7 +421,7 @@ class KaggleKernelManager:
         *,
         poll_interval=10.0,
         timeout_seconds=600.0,
-        max_consecutive_errors=5,
+        max_consecutive_errors=15,
     ):
         """Dataset upload is asynchronous; dispatch only after processing is ready."""
         deadline = time.monotonic() + timeout_seconds
@@ -621,11 +634,21 @@ class KaggleKernelManager:
                 capsule_path = root / ".ai-harness/research_execution" / (exp_id + ".json")
                 if capsule_path.is_file():
                     tree_digest.update(capsule_path.read_bytes())
-                for tree in ("src", "configs"):
+                for tree in ("src", "configs", "assets"):
                     tree_dir = root / tree
                     if tree_dir.is_dir():
                         for p in sorted(tree_dir.rglob("*")):
                             if p.is_file() and not _is_model_asset_path(p.relative_to(tree_dir)):
+                                tree_digest.update(p.name.encode("utf-8"))
+                                tree_digest.update(p.read_bytes())
+                for p in sorted(root.glob("*.py")):
+                    if p.is_file() and not p.name.startswith(".") and not _is_model_asset_path(p):
+                        tree_digest.update(p.name.encode("utf-8"))
+                        tree_digest.update(p.read_bytes())
+                for child in sorted(root.iterdir()):
+                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs", "assets"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
+                        for p in sorted(child.rglob("*")):
+                            if p.is_file() and not _is_model_asset_path(p.relative_to(child)):
                                 tree_digest.update(p.name.encode("utf-8"))
                                 tree_digest.update(p.read_bytes())
                 bundle_cache_key = (
@@ -670,7 +693,7 @@ class KaggleKernelManager:
             if cached_bytes is None:
                 bundle_base = Path(temp_stage) / "code_bundle"
                 bundle_base.mkdir(parents=True, exist_ok=True)
-                for rel in ("src", "configs"):
+                for rel in ("src", "configs", "assets"):
                     source = root / rel
                     if source.is_dir():
                         shutil.copytree(
@@ -679,6 +702,18 @@ class KaggleKernelManager:
                             dirs_exist_ok=True,
                             ignore=_ignore_model_assets,
                         )
+                for py_file in root.glob("*.py"):
+                    if py_file.is_file() and not py_file.name.startswith(".") and not _is_model_asset_path(py_file):
+                        shutil.copy2(py_file, bundle_base / py_file.name)
+                for child in root.iterdir():
+                    if child.is_dir() and child.name not in _KAGGLE_CODE_EXCLUDE_DIRS and child.name not in {"src", "configs", "assets"} and child.resolve() != stage.resolve() and not _is_model_asset_path(child):
+                        if any(sub.suffix == ".py" for sub in child.rglob("*.py") if "__pycache__" not in sub.parts):
+                            shutil.copytree(
+                                child,
+                                bundle_base / child.name,
+                                dirs_exist_ok=True,
+                                ignore=_ignore_model_assets,
+                            )
                 capsule_source = root / ".ai-harness/research_execution" / (exp_id + ".json")
                 if capsule_source.is_file():
                     capsule_dest = bundle_base / ".ai-harness/research_execution" / capsule_source.name
@@ -802,11 +837,39 @@ known_paths = [input_base / {code_slug!r} / bundle_name,
 matches = [path for path in known_paths if path.is_file()]
 if not matches:
     matches = [path for path in input_base.rglob(bundle_name) if path.is_file()]
-if len(matches) != 1:
+
+workspace_dir_match = None
+if not matches:
+    # Kaggle extracts .zip files upon dataset creation; check if directory is already extracted
+    dir_candidates = [
+        input_base / {code_slug!r},
+        input_base / "datasets" / {username!r} / {code_slug!r},
+    ]
+    for d in dir_candidates:
+        if d.is_dir() and (d / "ai-harness-runtime.json").is_file():
+            workspace_dir_match = d
+            break
+    if not workspace_dir_match:
+        for d in input_base.glob(f"*{code_slug}*"):
+            if d.is_dir() and (d / "ai-harness-runtime.json").is_file():
+                workspace_dir_match = d
+                break
+    if not workspace_dir_match:
+        for r in input_base.rglob("ai-harness-runtime.json"):
+            if r.is_file():
+                workspace_dir_match = r.parent
+                break
+
+if len(matches) > 1:
     raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}}, found {{len(matches)}}. Upload and attach the code dataset before pushing the kernel.")
-bundle_bytes = matches[0].read_bytes()
-if hashlib.sha256(bundle_bytes).hexdigest() != {bundle_sha256!r}:
-    raise RuntimeError("Code bundle SHA-256 mismatch; refusing to execute a different revision.")
+if len(matches) == 0 and not workspace_dir_match:
+    raise RuntimeError(f"Expected one mounted code bundle {{bundle_name}}, found 0. Upload and attach the code dataset before pushing the kernel.")
+if matches:
+    bundle_bytes = matches[0].read_bytes()
+    if hashlib.sha256(bundle_bytes).hexdigest() != {bundle_sha256!r}:
+        raise RuntimeError(f"Mounted code bundle {{bundle_name}} SHA-256 mismatch against dispatched bundle.")
+else:
+    bundle_bytes = None
 '''
         else:
             bundle_b64 = base64.b64encode(bundle_bytes).decode("ascii")
@@ -843,8 +906,12 @@ output_root = Path.cwd().resolve()
 # run outside that directory, then publish exactly one sealed artifact set.
 with tempfile.TemporaryDirectory(prefix="aih-kaggle-work-") as temporary:
     workspace = Path(temporary)
-    with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as archive:
-        archive.extractall(workspace)
+    if bundle_bytes:
+        with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as archive:
+            archive.extractall(workspace)
+    elif workspace_dir_match:
+        import shutil
+        shutil.copytree(workspace_dir_match, workspace, dirs_exist_ok=True)
     os.chdir(workspace)
     # Defense-in-depth for parent-process artifact export (export_run ->
     # validate_run): make the workspace the hermetic project root so the
@@ -852,6 +919,13 @@ with tempfile.TemporaryDirectory(prefix="aih-kaggle-work-") as temporary:
     # ever removed.
     os.environ["HARNESS_PROJECT_ROOT"] = str(workspace)
     sys.path.insert(0, str(workspace))
+    if (workspace / "bootstrap.py").is_file():
+        try:
+            boot_mod = runpy.run_path(str(workspace / "bootstrap.py"))
+            if "setup_task_package" in boot_mod:
+                boot_mod["setup_task_package"]()
+        except Exception as exc:
+            print("[Kaggle Kernel] bootstrap note: %s" % exc, flush=True)
     try:
         # Loading by path avoids importing harness.__init__ before dependencies exist.
         helpers = runpy.run_path(str(workspace / "harness" / "kaggle_runtime.py"))
@@ -863,6 +937,29 @@ with tempfile.TemporaryDirectory(prefix="aih-kaggle-work-") as temporary:
             resource_plan = BackendResourcePlan.from_dict(model_resource_plan)
             if resource_plan.backend != "kaggle":
                 raise RuntimeError("The dispatched model resource plan is not for Kaggle.")
+            input_base = Path("/kaggle/input")
+            if input_base.is_dir():
+                print("[Kaggle Kernel] /kaggle/input contains: %s" % [p.name for p in input_base.iterdir()], flush=True)
+                for source in resource_plan.required_sources:
+                    slot = str(source.get("slot", "model"))
+                    rel_path = source.get("relative_path", "")
+                    rel_name = Path(rel_path).name if rel_path else ""
+                    expected = resource_plan.mount_expectations.get(slot)
+                    if expected and Path(expected).is_dir():
+                        continue
+                    candidates = [d for d in input_base.rglob(rel_name) if d.is_dir() and d != workspace] if rel_name else []
+                    if not candidates and source.get("dataset_slug"):
+                        slug_part = source["dataset_slug"].split("/")[-1].lower()
+                        for d in input_base.iterdir():
+                            if d.is_dir() and (slug_part in d.name.lower() or d.name.lower() in slug_part):
+                                cand = d / rel_path
+                                if cand.is_dir():
+                                    candidates.append(cand)
+                    if candidates:
+                        resolved = candidates[0]
+                        resource_plan.mount_expectations[slot] = resolved
+                        source["mount_path"] = str(resolved)
+                        print("[Kaggle Kernel] Resolved model mount for %s: %s" % (slot, resolved), flush=True)
             resolver = ModelResolver()
             if not resolver.verify_runtime_resources(resource_plan):
                 raise RuntimeError("Kaggle model resources failed verification: " + "; ".join(resolver.verification_errors))

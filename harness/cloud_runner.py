@@ -271,15 +271,23 @@ def _prepare_remote_run(
     model_resource_plan = ModelResolver().plan_backend_resources(
         model_plan, backend, resource_scope
     )
-    fingerprint = dataset_fingerprint(project)
-    consent_store = UploadConsentStore(project)
     external_kaggle_dataset = data_config.get("kaggle_dataset_slug") if backend == "kaggle" else None
     requires_upload = backend == "modal" or not external_kaggle_dataset
-    if requires_upload and not consent_store.is_granted(backend, fingerprint["fingerprint"]):
-        raise ValueError(
-            f"Dataset upload is not approved for {backend} and this task/data fingerprint. "
-            f"Review it, then run `ai-harness cloud consent --provider {backend} --confirm-upload`."
-        )
+    if requires_upload:
+        fingerprint = dataset_fingerprint(project)
+        consent_store = UploadConsentStore(project)
+        if not consent_store.is_granted(backend, fingerprint["fingerprint"]):
+            raise ValueError(
+                f"Dataset upload is not approved for {backend} and this task/data fingerprint. "
+                f"Review it, then run `ai-harness cloud consent --provider {backend} --confirm-upload`."
+            )
+    else:
+        fingerprint = {
+            "fingerprint": "external_dataset",
+            "files": {},
+            "file_count": 0,
+            "task_id": project.manifest.get("task_id"),
+        }
     config_sha256 = hashlib.sha256(config.read_bytes()).hexdigest()
     return {
         "project": project,
@@ -785,6 +793,9 @@ def run_via_kaggle(
             for item in (model_resource_plan.required_sources if model_resource_plan else [])
             if item.get("dataset_slug")
         ]
+        for extra in (context["task"].get("runtime") or {}).get("kaggle_datasets", []):
+            if isinstance(extra, str) and extra.strip() and extra not in model_sources:
+                model_sources.append(extra.strip())
         KaggleKernelManager.setup_kernel_package(
             stage_dir, context["config_rel"], exp_id, dataset_slug,
             project_root=project.root, task_config_path=project.task_config_path,
@@ -817,9 +828,9 @@ def run_via_kaggle(
 
         def _do_push():
             p = subprocess.run(cmd, cwd=str(project.root), capture_output=True, text=True)
-            if p.returncode != 0:
-                out = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
-                print(f"[Kaggle push retry notice]: {out}", flush=True)
+            out = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+            print(f"[Kaggle push output]: {out}", flush=True)
+            if p.returncode != 0 or "error" in out.lower() or "exception" in out.lower():
                 raise RuntimeError(f"Kaggle push failed with code {p.returncode}: {out}")
             return p
 

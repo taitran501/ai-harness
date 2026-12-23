@@ -547,7 +547,7 @@ class ResearchMemory:
                 if self.scope not in bucket:
                     bucket.append(self.scope)
                 state.setdefault("entries", []).append(entry)
-            self._publish_progress(self.sync())
+            self._publish_progress(self.sync(evaluate_decisions=False))
         return entry
 
 
@@ -932,7 +932,7 @@ class ResearchMemory:
             evidence = [part.strip() for part in evidence.replace(";", ",").split(",") if part.strip()]
         if not isinstance(evidence, list) or any(not isinstance(exp, str) for exp in evidence):
             raise ValueError("evidence must be a list of verified experiment IDs (single or comma-separated IDs also accepted)")
-        available = {run["exp_id"] for run in self.sync()}
+        available = {run["exp_id"] for run in self.sync(evaluate_decisions=False)}
         if any(exp not in available for exp in evidence):
             raise ValueError("Evidence references must identify verified full runs for the current task")
         return list(dict.fromkeys(evidence))
@@ -1095,7 +1095,7 @@ class ResearchMemory:
             "exp_ids": sorted(proposals | {run["exp_id"] for run in results})}
 
     def trace(self, insight_id, offset=0, limit=20):
-        entries, runs = self.entries(), self.sync()
+        entries, runs = self.entries(), self.sync(evaluate_decisions=False)
         insight = self._insight(insight_id, entries)
         state = self._trace_state(insight, entries, runs)
         linked, results, executions = self._linked_records(insight, entries, runs)
@@ -1123,7 +1123,7 @@ class ResearchMemory:
 
     def search(self, query="", limit=8):
         # Search the entire ledger, not just the HUD's recent window.
-        records = [*self.entries(), *self.sync()]
+        records = [*self.entries(), *self.sync(evaluate_decisions=False)]
         words = set(re.findall(r"\w+", str(query).lower()))
         ranked = []
         for record in records:

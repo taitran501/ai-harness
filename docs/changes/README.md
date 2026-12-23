@@ -16,6 +16,15 @@ index below — before committing. Newer at the top.
 | Date | Change | PR | File |
 |------|--------|----|------|
 | 2026-12-17 | Keep Kaggle jobs attached when polling loses auth, and reattach failed ones | [#165](https://github.com/taitran501/ai-harness/pull/165) | [kaggle-auth-reattach](kaggle-auth-reattach.md) |
+| 2026-12-18 | Port competition fixes from the shared install back to main | [#167](https://github.com/taitran501/ai-harness/pull/167) | [port-shared-install-fixes](port-shared-install-fixes.md) |
+| 2026-11-29 | Keep research ledger queries responsive during validation | Ported | [2026-11-29-research-ledger-queries](2026-11-29-research-ledger-queries.md) |
+| 2026-11-29 | Prepare Macro-F1 inputs once for paired bootstrap | Ported | [2026-11-29-prepared-macro-f1-bootstrap](2026-11-29-prepared-macro-f1-bootstrap.md) |
+| 2026-11-29 | Audit routed classification predictions | Ported | [2026-11-29-conditional-class-audit](2026-11-29-conditional-class-audit.md) |
+| 2026-11-18 | Fix Kaggle preflight auth probe page size argument | Ported | [2026-11-18-kaggle-preflight-page-size](2026-11-18-kaggle-preflight-page-size.md) |
+| 2026-11-17 | Accept condition fallback values in prediction batch validation | Ported | [2026-11-17-prediction-batch-condition-fallback-validation](2026-11-17-prediction-batch-condition-fallback-validation.md) |
+| 2026-11-17 | Kaggle push error detection in cloud runner | Ported | [2026-11-17-kaggle-push-error-detection](2026-11-17-kaggle-push-error-detection.md) |
+| 2026-11-17 | Allow condition fallback values in evaluation class validation | Ported | [2026-11-17-evaluation-fallback-class-tolerance](2026-11-17-evaluation-fallback-class-tolerance.md) |
+| 2026-12-18 | Run ruff and the fast and full test tiers on GitHub Actions for every PR | [#166](https://github.com/taitran501/ai-harness/pull/166) | [github-actions-ci](github-actions-ci.md) |
 | 2026-12-17 | Show the locked baseline anchor in the HUD and use English phase and data-risk text | [#164](https://github.com/taitran501/ai-harness/pull/164) | [hud-baseline-anchor](hud-baseline-anchor.md) |
 | 2026-12-17 | Submit a completed kernel version's output through the gate and log refusals | [#163](https://github.com/taitran501/ai-harness/pull/163) | [kernel-output-submission](kernel-output-submission.md) |
 | 2026-12-17 | Resolve the Claude Code guard hook from the project root | [#162](https://github.com/taitran501/ai-harness/pull/162) | [hook-project-dir](hook-project-dir.md) |

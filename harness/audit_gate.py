@@ -357,8 +357,12 @@ def audit_prediction_integrity(
     if df.empty:
         errors.append("Prediction coverage is empty")
     if spec and spec.subtasks:
+        prediction_columns = {}
         for target, st in spec.subtasks.items():
-            col = next((c for c in ("pred_" + target, "pred_" + (st.column or target), st.column or target) if c in df), None)
+            field = st.column or target
+            prediction_columns[target] = next((c for c in ("pred_" + target, "pred_" + field, field) if c in df), None)
+        for target, st in spec.subtasks.items():
+            col = prediction_columns[target]
             if col is None:
                 errors.append("Missing prediction: " + target)
                 continue
@@ -389,8 +393,17 @@ def audit_prediction_integrity(
                 numeric_vals = pd.to_numeric(df[col], errors="coerce")
                 if is_prob_metric and numeric_vals.notna().all() and (numeric_vals >= 0.0).all() and (numeric_vals <= 1.0).all():
                     pass
-                elif not df[col].astype(str).isin(list(map(str, st.classes))).all():
-                    errors.append("invalid values outside declared classes: " + target)
+                else:
+                    labels = df[col].astype(str)
+                    valid = labels.isin(list(map(str, st.classes)))
+                    condition = getattr(st, "condition", None)
+                    if not valid.all() and condition is not None:
+                        parent = prediction_columns.get(condition.parent_target)
+                        if parent is not None and condition.fallback_value is not None:
+                            inactive = ~condition.evaluate_condition(df[parent])
+                            valid |= inactive & labels.eq(str(condition.fallback_value))
+                    if not valid.all():
+                        errors.append("invalid values outside declared classes: " + target)
     return errors
 
 

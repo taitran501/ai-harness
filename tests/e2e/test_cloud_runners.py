@@ -81,6 +81,27 @@ class TestEnvironmentAndCloudJobs(unittest.TestCase):
             # patched values must flow through get_full_status (cache included)
             self.assertEqual(status["gpu"], {"detected": True, "count": 1})
 
+    @staticmethod
+    def _stub_other_probes():
+        """Stub the non-GPU probes so the cache tests stay hermetic.
+
+        The real probes shell out to ``modal``/``kaggle``/``docker`` and ping
+        local LLM ports. On a cold Windows runner a timed-out console-script
+        launcher leaves its Python child running with the temp workspace as
+        cwd, and tearDown cannot delete it (WinError 32).
+        """
+        from contextlib import ExitStack
+
+        stack = ExitStack()
+        for name, value in (
+            ("_probe_modal", {"installed": False, "profiles": []}),
+            ("_probe_kaggle", {"installed": False, "authenticated": False}),
+            ("_probe_docker", {"installed": False, "running": False}),
+            ("_probe_llm_status", {"providers": {}, "total_configured": 0}),
+        ):
+            stack.enter_context(patch.object(EnvironmentDetector, name, return_value=value))
+        return stack
+
     def test_get_full_status_uses_cache_on_second_call(self):
         # Patch the PROBE (not the cached wrapper) so the wrapper's caching
         # is what is under test.
@@ -90,7 +111,8 @@ class TestEnvironmentAndCloudJobs(unittest.TestCase):
             calls["n"] += 1
             return {"detected": True, "gpu_name": "cached-gpu"}
 
-        with patch.object(EnvironmentDetector, "_probe_gpu", side_effect=fake_probe_gpu):
+        with self._stub_other_probes(), \
+             patch.object(EnvironmentDetector, "_probe_gpu", side_effect=fake_probe_gpu):
             first = EnvironmentDetector.get_full_status()
             second = EnvironmentDetector.get_full_status()
         self.assertEqual(first["gpu"], {"detected": True, "gpu_name": "cached-gpu"})
@@ -104,7 +126,8 @@ class TestEnvironmentAndCloudJobs(unittest.TestCase):
             calls["n"] += 1
             return {"detected": True, "gpu_name": f"gpu-{calls['n']}"}
 
-        with patch.object(EnvironmentDetector, "_probe_gpu", side_effect=fake_probe_gpu):
+        with self._stub_other_probes(), \
+             patch.object(EnvironmentDetector, "_probe_gpu", side_effect=fake_probe_gpu):
             first = EnvironmentDetector.get_full_status()
             second = EnvironmentDetector.get_full_status(force=True)
         self.assertNotEqual(first["gpu"], second["gpu"])

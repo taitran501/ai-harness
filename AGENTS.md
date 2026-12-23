@@ -122,6 +122,12 @@ fixtures live in `tests/fixtures.py` — reuse
 `make_workspace()` / `workspace_with_repo_configs()` / `copy_repo_configs()`
 instead of copy-pasting workspace setup into new test files.
 
+**CI**: `.github/workflows/ci.yml` runs the ruff gate plus the `--fast` and
+full tiers on Linux and Windows (Python 3.11) for every PR and push to
+`main`. CI does not replace the local run: run the gates before pushing, and
+keep a PR's checks green before merging. Tests must stay credential-free and
+offline (localhost only); never add provider secrets to CI.
+
 In a competition workspace with attached data:
 ```bash
 ai-harness-run --config configs/<exp_config>.yaml --debug --fold 0  # Smoke probe validation
