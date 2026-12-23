@@ -431,7 +431,7 @@ class KaggleRuntimeTests(unittest.TestCase):
             return {"success": True}
         def kernel_push(*args, **kwargs):
             events.append("kernel-push")
-            return Mock(returncode=0)
+            return Mock(returncode=0, stdout="", stderr="")
         with patch("harness.cloud_runner._prepare_remote_run", return_value=context), patch.object(
             KaggleKernelManager, "get_authenticated_username", return_value="fixture-user"), patch(
             "harness.cloud_runner.subprocess.run", side_effect=kernel_push) as push, patch.object(
