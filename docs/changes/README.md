@@ -23,6 +23,7 @@ index below — before committing. Newer at the top.
 | 2026-11-17 | Accept condition fallback values in prediction batch validation | Ported | [2026-11-17-prediction-batch-condition-fallback-validation](2026-11-17-prediction-batch-condition-fallback-validation.md) |
 | 2026-11-17 | Kaggle push error detection in cloud runner | Ported | [2026-11-17-kaggle-push-error-detection](2026-11-17-kaggle-push-error-detection.md) |
 | 2026-11-17 | Allow condition fallback values in evaluation class validation | Ported | [2026-11-17-evaluation-fallback-class-tolerance](2026-11-17-evaluation-fallback-class-tolerance.md) |
+| 2026-12-18 | Run ruff and the fast and full test tiers on GitHub Actions for every PR | [#166](https://github.com/taitran501/ai-harness/pull/166) | [github-actions-ci](github-actions-ci.md) |
 | 2026-12-17 | Show the locked baseline anchor in the HUD and use English phase and data-risk text | [#164](https://github.com/taitran501/ai-harness/pull/164) | [hud-baseline-anchor](hud-baseline-anchor.md) |
 | 2026-12-17 | Submit a completed kernel version's output through the gate and log refusals | [#163](https://github.com/taitran501/ai-harness/pull/163) | [kernel-output-submission](kernel-output-submission.md) |
 | 2026-12-17 | Resolve the Claude Code guard hook from the project root | [#162](https://github.com/taitran501/ai-harness/pull/162) | [hook-project-dir](hook-project-dir.md) |
