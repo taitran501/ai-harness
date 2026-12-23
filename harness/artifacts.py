@@ -46,6 +46,16 @@ CANONICAL_GENERIC_SCORER_HASHES = frozenset({
     # runs stay valid. See docs/changes/asr-generation-task-scope.md.
     "73cd5ef7c201d56805807ca1964047216938284df38292c7ef018c55b5672ed6",
 })
+# Scorers with the strict fallback/missing-prediction semantics. Runs sealed by
+# any of them are mutually compatible; older scorers stay metric-restricted.
+_STRICT_SCORER_HASHES = frozenset({
+    _STRICT_SCORER_HASH,
+    # Ported competition fixes: class validation also accepts declared
+    # condition fallback values; scores of previously valid runs are unchanged.
+    # See docs/changes/port-shared-install-fixes.md.
+    "cff2f2f3bfd3ad7752d3cab753c9ee2e06382ad5122d750ad6d75d67e7cc3535",
+})
+CANONICAL_GENERIC_SCORER_HASHES = CANONICAL_GENERIC_SCORER_HASHES | _STRICT_SCORER_HASHES
 
 
 _HASH_CACHE: dict = {}
@@ -434,7 +444,8 @@ def validate_run(directory, task_spec=None, *, plugin=None, expected=None, proje
             # in both the manifest and the checks, allow any recognized canonical generic scorer hash.
             if not manifest.get("custom_scorer_sha256") and not checks.get("custom_scorer_sha256"):
                 if manifest_val in CANONICAL_GENERIC_SCORER_HASHES and value in CANONICAL_GENERIC_SCORER_HASHES:
-                    if _STRICT_SCORER_HASH not in (manifest_val, value):
+                    strict = {manifest_val, value} & _STRICT_SCORER_HASHES
+                    if not strict or strict == {manifest_val, value}:
                         continue
                     # Old scores may contain fallback values or missing text predictions.
                     from harness.evaluation import metric_name

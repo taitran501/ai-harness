@@ -166,6 +166,17 @@ def find_dataset_mount(input_base, dataset_slug):
 
     if owner:
         candidates = [path for path in candidates if path.parent.name.lower() == owner.lower()]
+    if not candidates and base.is_dir():
+        for child in base.iterdir():
+            meta_file = child / "dataset-metadata.json"
+            if meta_file.is_file():
+                try:
+                    import json
+                    data = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if data.get("id", "").lower() == dataset_slug.lower():
+                        candidates.append(child)
+                except Exception:
+                    pass
     if len(candidates) == 1:
         return candidates[0]
     if len(candidates) > 1:
@@ -187,6 +198,8 @@ def restore_dataset(input_root, workspace):
             relative = item.name if item.name in {"dataset", "splits"} else f"dataset/{item.name}"
             target = workspace / relative
             if target.exists():
+                if item.is_file() and target.is_file() and item.read_bytes() == target.read_bytes():
+                    continue
                 raise RuntimeError(f"Uploaded task data conflicts with bundled task code: {relative}")
             target.parent.mkdir(parents=True, exist_ok=True)
             if item.is_dir():
@@ -205,6 +218,8 @@ def restore_dataset(input_root, workspace):
         opened = set()
         for value in files:
             relative = _relative(value)
+            if "__pycache__" in relative.parts or relative.name.endswith((".pyc", ".pyo")):
+                continue
             source = input_root / relative
             if not source.is_file():
                 top = relative.parts[0]
@@ -226,6 +241,8 @@ def restore_dataset(input_root, workspace):
                 raise RuntimeError(f"Uploaded task data path is missing: {value}")
             target = workspace / relative
             if target.exists():
+                if source.is_file() and target.is_file() and source.read_bytes() == target.read_bytes():
+                    continue
                 raise RuntimeError(f"Uploaded task data conflicts with bundled task code: {value}")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
