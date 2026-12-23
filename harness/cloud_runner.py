@@ -36,7 +36,7 @@ from harness.cloud_policy import (
     private_upload_resource_names,
 )
 from harness.data_bundle import declared_data_roots
-from harness.job_state import update_worker_state
+from harness.job_state import polling_lost_message, update_worker_state
 from harness.model_assets.resolution import (
     enforce_model_admission,
     prepare_or_validate_model_plan,
@@ -649,6 +649,14 @@ def run_via_modal(
         _release_staging(stage_dir, keep_staging)
 
 
+class RemotePollingLost(RuntimeError):
+    """Local polling stopped while the remote kernel may still be running.
+
+    Not a run failure: the managed job stays RUNNING and is resumed by
+    ``wait_cloud_job`` once the cause (usually expired credentials) is fixed.
+    """
+
+
 def _kaggle_dry_run_plan(
     context: Dict[str, Any],
     project,
@@ -844,6 +852,23 @@ def run_via_kaggle(
             exp_id, kernel_slug, poll_interval=poll_interval, timeout_seconds=timeout_seconds,
             status_callback=persist_kaggle_status if managed_job_id else None,
         )
+        if status.get("status") not in {"COMPLETED", "FAILED", "CANCELLED"}:
+            # Polling gave up (expired credentials, repeated CLI errors, local
+            # deadline) but Kaggle never reported a terminal state: the kernel
+            # may still be running. Leave the managed job RUNNING so
+            # wait_cloud_job can resume polling and import the output through
+            # the verified path, instead of failing it irrecoverably.
+            provider_status = "AUTH_ERROR" if status.get("status") == "AUTH_ERROR" else "POLL_LOST"
+            message = polling_lost_message(managed_job_id or job_id, kernel_slug, provider_status)
+            detail = str(status.get("raw_output") or "").strip()
+            if managed_job_id:
+                update_worker_state(
+                    project.root, managed_job_id, status="RUNNING",
+                    provider_status=provider_status, remote_id=kernel_slug,
+                    error_message=f"{message} Last provider response: {detail[-500:]}" if detail else message,
+                    exp_id=exp_id, config_sha256=context["config_sha256"],
+                )
+            raise RemotePollingLost(message)
         if status.get("status") != "COMPLETED":
             err_log = KaggleKernelManager.get_kernel_error_log(kernel_slug)
             err_msg = f"Kaggle kernel ended with status {status.get('status')}: {status.get('raw_output', '')}"
@@ -943,6 +968,10 @@ def main() -> None:
                 poll_interval=args.poll_interval, timeout_seconds=args.timeout_seconds,
                 keep_staging=args.keep_staging, base_config=args.base_config,
             )
+    except RemotePollingLost as exc:
+        # The worker state already records the job as RUNNING with a
+        # poll-lost provider status; do not overwrite it with FAILED.
+        parser.exit(3, f"Cloud run polling lost: {exc}\n")
     except Exception as exc:
         if args.job_id:
             try:

@@ -81,6 +81,9 @@ class CloudJob:
     gpu: Optional[str] = None
     result_metrics: Dict[str, Any] = field(default_factory=dict)
     artifact_paths: List[str] = field(default_factory=list)
+    # Audit trail of explicit reattachments of a FAILED job to a remote kernel
+    # that the provider confirmed was still alive or had completed.
+    reattach_history: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -96,6 +99,9 @@ class CloudJobManager:
         self._jobs: Dict[str, CloudJob] = {}
         self._processes: Dict[str, subprocess.Popen] = {}
         self._finalization_locks = {}
+        # Last provider probe per job, so wait loops polling get_job every few
+        # seconds do not hammer the provider status API during recovery.
+        self._last_remote_probe: Dict[str, float] = {}
         self._jobs_dir = self.artifacts_dir / "jobs"
         self._jobs_dir.mkdir(parents=True, exist_ok=True)
         self._load_saved_jobs()
@@ -103,16 +109,21 @@ class CloudJobManager:
     def _job_path(self, job_id: str) -> Path:
         return self._jobs_dir / f"{job_id}.json"
 
-    def _persist_job(self, job: CloudJob) -> None:
+    def _persist_job(self, job: CloudJob, *, allow_reopen: bool = False) -> None:
+        """Persist job state; terminal states never regress unless reattaching.
+
+        ``allow_reopen`` is used only by :meth:`reattach_job`, after the
+        provider confirmed the remote kernel outlived a FAILED local record.
+        """
         from harness.state_store import transaction
 
         with transaction(self._job_path(job.job_id)) as current:
             incoming = job.to_dict()
-            if current.get("status") in {
-                "COMPLETED",
-                "FAILED",
-                "CANCELLED",
-            } and incoming.get("status") not in {"COMPLETED", "FAILED", "CANCELLED"}:
+            if (
+                not allow_reopen
+                and current.get("status") in {"COMPLETED", "FAILED", "CANCELLED"}
+                and incoming.get("status") not in {"COMPLETED", "FAILED", "CANCELLED"}
+            ):
                 return
             current.update(incoming)
         ledger_path = self.project.artifacts_dir / "resource_ledger.json"
@@ -208,6 +219,19 @@ class CloudJobManager:
             return False
         except (OSError, ValueError):
             return None
+
+    @staticmethod
+    def _is_poll_lost(job: CloudJob, worker_state: Dict[str, Any]) -> bool:
+        """Worker stopped polling a remote kernel without a terminal provider state."""
+        from harness.job_state import POLL_LOST_PROVIDER_STATUSES
+
+        return (
+            job.backend == "kaggle"
+            and bool(job.remote_id)
+            and worker_state.get("status") == "RUNNING"
+            and str(worker_state.get("provider_status") or "").upper()
+            in POLL_LOST_PROVIDER_STATUSES
+        )
 
     @staticmethod
     def _pid_running(pid: Optional[int]) -> bool:
@@ -381,15 +405,38 @@ class CloudJobManager:
             if path.is_file()
         ]
 
+    _REMOTE_PROBE_MIN_INTERVAL = 15.0
+
     def _recover_kaggle_job(self, job: CloudJob) -> bool:
         """Resume provider polling and output import after the dashboard worker was lost."""
+        now = time.monotonic()
+        last_probe = self._last_remote_probe.get(job.job_id)
+        if last_probe is not None and now - last_probe < self._REMOTE_PROBE_MIN_INTERVAL:
+            return True
+        self._last_remote_probe[job.job_id] = now
         try:
+            from harness.job_state import polling_lost_message, update_worker_state
             from harness.templates.kaggle_template import KaggleKernelManager
 
             status = KaggleKernelManager.get_kernel_status(job.exp_id, job.remote_id)
             provider_status = str(status.get("status") or "UNKNOWN").upper()
             job.provider_status = provider_status
-            if provider_status in {"QUEUED", "RUNNING", "UNKNOWN", "ERROR"}:
+            if provider_status in {"QUEUED", "RUNNING", "UNKNOWN", "ERROR", "AUTH_ERROR"}:
+                if provider_status == "AUTH_ERROR":
+                    job.error_message = polling_lost_message(
+                        job.job_id, job.remote_id, provider_status
+                    )
+                elif provider_status in {"QUEUED", "RUNNING"}:
+                    # Contact restored: drop stale poll-lost guidance.
+                    job.error_message = None
+                try:
+                    update_worker_state(
+                        self.project_root, job.job_id, status="RUNNING",
+                        provider_status=provider_status, remote_id=job.remote_id,
+                        error_message=job.error_message or "",
+                    )
+                except (OSError, ValueError):
+                    pass
                 self._persist_job(job)
                 return True
             if provider_status in {"FAILED", "CANCELLED"}:
@@ -837,6 +884,12 @@ class CloudJobManager:
                         worker_state.get("error_message")
                         or f"Process exited with non-zero exit code: {retcode}"
                     )
+                    if self._is_poll_lost(job, worker_state):
+                        # The worker lost the provider, not the run: the kernel
+                        # may still be running. Keep the job open so a later
+                        # get_job/wait_cloud_job resumes polling and import.
+                        job.status = "RUNNING"
+                        job.ended_at = None
                 except (OSError, json.JSONDecodeError):
                     job.error_message = f"Process exited with non-zero exit code: {retcode}"
             self._persist_job(job)
@@ -1093,6 +1146,84 @@ class CloudJobManager:
             return False
         except (OSError, ValueError, subprocess.SubprocessError):
             return False
+
+    def reattach_job(self, job_id: str) -> Dict[str, Any]:
+        """Reopen a FAILED Kaggle job whose kernel the provider shows alive or complete.
+
+        Older workers (and transient-error bursts) marked a job FAILED when
+        local polling broke, although the kernel kept running on Kaggle. This
+        re-probes the provider and, only when it reports ``QUEUED``,
+        ``RUNNING`` or ``COMPLETED``, reopens the job so the normal recovery
+        path resumes polling and imports outputs with identity verification.
+        A provider-confirmed ``FAILED``/``CANCELLED`` kernel is never reopened.
+        """
+        from harness.job_state import polling_lost_message, update_worker_state
+
+        with self._finalization_lock(job_id):
+            job = self._jobs.get(job_id)
+            if not job:
+                return {"reattached": False, "code": "JOB_NOT_FOUND",
+                        "message": f"Job '{job_id}' not found."}
+            self._read_terminal_state(job)
+            if job.backend != "kaggle" or not job.remote_id:
+                return {"reattached": False, "code": "REATTACH_UNSUPPORTED",
+                        "message": "Only Kaggle jobs with a recorded kernel slug can be reattached."}
+            if job.status in {"PENDING", "RUNNING"}:
+                return {"reattached": False, "code": "ALREADY_ATTACHED",
+                        "message": "Job is still open; wait_cloud_job resumes it directly."}
+            if job.status != "FAILED" or job.artifact_identity_verified:
+                return {"reattached": False, "code": "NOT_REATTACHABLE",
+                        "message": f"Job is {job.status}; only an unverified FAILED job can be reattached."}
+
+            from harness.templates.kaggle_template import KaggleKernelManager
+
+            status = KaggleKernelManager.get_kernel_status(job.exp_id, job.remote_id)
+            provider_status = str(status.get("status") or "UNKNOWN").upper()
+            if provider_status in {"AUTH_ERROR", "ERROR", "UNKNOWN"}:
+                message = (
+                    polling_lost_message(job.job_id, job.remote_id, "AUTH_ERROR")
+                    if provider_status == "AUTH_ERROR"
+                    else "Kaggle status for the kernel could not be read; nothing was changed. Retry later."
+                )
+                return {"reattached": False, "code": f"PROVIDER_{provider_status}",
+                        "provider_status": provider_status, "message": message,
+                        "raw_output": str(status.get("raw_output") or "")[-500:]}
+            if provider_status not in {"QUEUED", "RUNNING", "COMPLETED"}:
+                return {"reattached": False, "code": "PROVIDER_TERMINAL",
+                        "provider_status": provider_status,
+                        "message": f"Kaggle reports the kernel {provider_status}; the FAILED status stands."}
+
+            job.reattach_history.append({
+                "at": time.time(),
+                "previous_status": job.status,
+                "previous_provider_status": job.provider_status,
+                "previous_error": job.error_message,
+                "provider_status": provider_status,
+            })
+            job.status = "RUNNING"
+            job.provider_status = provider_status
+            job.ended_at = None
+            job.return_code = None
+            job.error_message = None
+            job.pid = None
+            update_worker_state(
+                self.project_root, job.job_id, status="RUNNING",
+                provider_status=provider_status, remote_id=job.remote_id,
+                error_message="",
+            )
+            self._persist_job(job, allow_reopen=True)
+            ledger_path = self.project.artifacts_dir / "resource_ledger.json"
+            if ledger_path.is_file():
+                from harness.resource_ledger import reopen
+
+                reopen(ledger_path, job.job_id)
+            self._processes.pop(job_id, None)
+            self._last_remote_probe.pop(job_id, None)
+
+        refreshed = self._refresh_saved_job(job)
+        return {"reattached": True, "code": "REATTACHED",
+                "provider_status": provider_status, "status": refreshed.status,
+                "message": f"Reattached to Kaggle kernel `{job.remote_id}` ({provider_status})."}
 
     def stop_job(self, job_id: str) -> Dict[str, Any]:
         """Commit cancellation only after the local process has confirmed exit."""

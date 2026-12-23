@@ -12,6 +12,36 @@ from harness.project import HarnessProject
 JOB_ID_PATTERN = re.compile(r"^job_[A-Za-z0-9_.-]{1,180}$")
 WORKER_STATUS_VALUES = {"PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"}
 
+# Provider statuses meaning "the local monitor lost contact with the remote
+# kernel", not "the kernel ended". A job in one of these keeps status RUNNING:
+# the kernel is still alive on the provider and its output must later be
+# imported through the verified path, never pulled by hand.
+POLL_LOST_PROVIDER_STATUSES = {"AUTH_ERROR", "POLL_LOST"}
+
+
+def polling_lost_message(job_id: str, remote_id: Optional[str], provider_status: str) -> str:
+    """Operator guidance for a job whose remote kernel outlived local polling."""
+    kernel = f"`{remote_id}`" if remote_id else "the remote kernel"
+    if str(provider_status).upper() == "AUTH_ERROR":
+        cause = (
+            "Kaggle rejected the local credentials (expired or revoked token) "
+            "while polling"
+        )
+        fix = (
+            "Re-authenticate the Kaggle CLI (`kaggle auth login`, or refresh "
+            "~/.kaggle credentials), then "
+        )
+    else:
+        cause = "Local status polling stopped before Kaggle reported a terminal state for"
+        fix = "Check connectivity, then "
+    return (
+        f"{cause} {kernel}. The kernel keeps running on Kaggle and this job stays "
+        f"RUNNING. {fix}run `ai-harness-agent act --action wait_cloud_job "
+        f"--job-id {job_id}`: polling resumes and outputs are imported through the "
+        "verified identity path. Do not download kernel outputs manually or write "
+        "into .ai-harness/artifacts."
+    )
+
 
 def worker_state_path(project: HarnessProject, job_id: str) -> Path:
     if not JOB_ID_PATTERN.fullmatch(job_id):
